@@ -12,7 +12,11 @@ services:
       - key: BOT_TZ
         value: Asia/Tashkent
       - key: REMIND_TIME
-        value: "20:00"
+        value: "22:30"
+      - key: NIGHT_FROM
+        value: "23:00"
+      - key: MORNING_FROM
+        value: "06:00"
       - key: AI_API_KEY
         sync: false
       - key: AI_BASE_URL

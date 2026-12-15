@@ -302,18 +302,45 @@ tg_dars_bot/
 └── start_hidden.vbs  # konsolsiz ishga tushirish
 ```
 
-## 9. Kompyuter yonganda avtomatik ishga tushish
+## 9. Ishga tushirish usullari
 
-`SST Jadval Bot.lnk` yorlig'i **Startup** papkasiga qo'yilgan:
+### 9.1. Bulut (hozir ishlatilmoqda) — tavsiya etiladi
 
-```
-C:\Users\<siz>\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup\
-```
+Bot **Render.com**'da ishlaydi — notbuk o'chirilgan bo'lsa ham ishlayveradi:
 
-Windows yoqilib, foydalanuvchi tizimga kirganda bot **konsolsiz** avtomatik
-ishga tushadi (`wscript.exe` → `start_hidden.vbs` → `pythonw.exe bot.py`).
+| Nima | Manzil |
+|---|---|
+| Servis | https://sst-jadval-bot.onrender.com |
+| Kod (GitHub) | https://github.com/917uzz/sst-jadval-bot |
+| Boshqaruv paneli | https://dashboard.render.com/web/srv-dcg9t1mc6qcc73e6lfv0 |
+| Ma'lumotlar | GitHub'dagi `data` tarmog'i (`cloud_store.py`) |
 
-- **Tekshirish:** `Win+R` → `shell:startup` → `SST Jadval Bot.lnk` ko'rinishi kerak.
-- **O'chirish:** shu yorliqni Startup papkasidan olib tashlang.
-- Internet uzilsa yoki xato bo'lsa bot **o'zi qayta ishga tushadi**
-  (5 → 10 → 20 … 180 soniya kutib).
+- Har `main`ga push → Render avtomatik qayta deploy qiladi.
+- `schedule.json`, `reminders.json`, `state.json` startda GitHub'dan tiklanadi,
+  o'zgarganda 20 soniyada qayta yoziladi (`GITHUB_TOKEN`, `GITHUB_REPO`,
+  `GITHUB_DATA_BRANCH`).
+- **Bepul tarif** 15 daqiqa harakatsizlikdan keyin servisni uxlatadi, shuning
+  uchun `.github/workflows/keepalive.yml` har **5 daqiqada** ping qiladi.
+- **Uyqu rejimi (soat tejash):** `23:00–06:00` (Toshkent) bot uxlaydi —
+  keepalive faqat `01:00–17:59 UTC` da ishlaydi. Shu tufayli oyiga
+  ~**527 soat** sarflanadi (750 soatdan), zaxira katta.
+- **22:30** da (uxlashdan oldin) «🌙 Ertangi dars jadvali» xabari yuboriladi
+  (`REMIND_TIME`, `NIGHT_FROM`, `MORNING_FROM`).
+- Tunda yozilgan xabarlar yo'qolmaydi: bot ertalab uyg'onganda ularga
+  javob beradi (`drop_pending_updates=False`).
+- **Oy boshida** Render 750 soatni avtomatik qayta beradi — qo'lda hech narsa
+  qilish shart emas. Agar limit tugasa, servis oy oxirigacha to'xtaydi va
+  1-kuni o'zi qayta ishga tushadi (ma'lumotlar GitHub'da saqlanadi).
+- Deploy paytida ikki nusxa birga poll qilsa `Conflict` bo'ladi — bot 5
+  soniyadan keyin o'zi qayta ulanadi.
+
+### 9.2. Lokal (notbukda)
+
+`SST Jadval Bot.lnk` yorlig'i Startup papkasiga qo'yiladi — Windows yoqilib,
+foydalanuvchi tizimga kirganda bot konsolsiz avtomatik ishga tushadi
+(`wscript.exe` → `start_hidden.vbs` → `pythonw.exe bot.py`).
+
+> ⚠️ **Muhim:** bulutdagi bot bilan bir vaqtda lokal botni yoqmang —
+> Telegram ikkalasidan faqat bittasiga xabar beradi (`Conflict`). Bulut
+> ishlayotganda lokal avtostart o'chirilgan (`autostart_disabled/`).
+

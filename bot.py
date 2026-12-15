@@ -993,7 +993,7 @@ async def daily_job(context: ContextTypes.DEFAULT_TYPE):
         return
 
     now = datetime.now(TZ)
-    if now.weekday() == 6:  # yakshanba — butun hafta rasmini yuboramiz
+    if now.weekday() == 6:  # yakshanba — qo'shimcha: butun hafta rasmi
         path = ensure_week_image()
         with path.open("rb") as photo:
             await context.bot.send_photo(
@@ -1001,7 +1001,6 @@ async def daily_job(context: ContextTypes.DEFAULT_TYPE):
                 caption="🔔 <b>Yangi hafta jadvali</b>",
                 parse_mode=ParseMode.HTML, reply_markup=kb_main())
         log.info("Yakshanba rasmi yuborildi (chat %s)", owner)
-        return
 
     tomorrow = now.date() + timedelta(days=1)
     text = ("🌙 <b>Ertangi dars jadvali</b>\n"
