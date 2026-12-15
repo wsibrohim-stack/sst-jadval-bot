@@ -1,0 +1,319 @@
+# 📚 SST-101 — shaxsiy dars jadvali Telegram boti
+
+Shaxsiy foydalanish uchun bot: bugungi/ertangi dars jadvali, hafta kunlari
+tugmalari va har kuni **20:00** da ertangi jadval eslatmasi.
+
+---
+
+## 1. Bot yaratish (1 daqiqa)
+
+1. Telegramda **@BotFather** ni oching.
+2. `/newbot` yuboring.
+3. Nom bering (masalan: `SST-101 jadval`).
+4. Username bering (oxiri `bot` bilan tugashi shart, masalan: `sst101_jadval_bot`).
+5. BotFather bergan **tokenni** nusxalang:
+   ```
+   8123456789:AAH...xxxxxxxxxxxxxxxxxxxxxxxxxxx
+   ```
+
+## 2. Tokenni joylash
+
+Shu papkada `.env` fayl yarating (`.env.example` dan nusxa oling) va yozing:
+
+```
+BOT_TOKEN=8123456789:AAH...xxxxxxxxxxxxxxxxxxxxxxxxxxx
+BOT_TZ=Asia/Tashkent
+REMIND_TIME=20:00
+```
+
+Yoki oddiygina `token.txt` fayliga faqat tokenni yozing.
+
+> ⚠️ Tokenni hech kimga bermang. U botni to'liq boshqarish huquqini beradi.
+
+## 3. Ishga tushirish
+
+```bat
+run_bot.bat
+```
+
+yoki:
+
+```bat
+python bot.py
+```
+
+Birinchi marta Telegramda botga **/start** yuboring — shunda bot egasini
+(`owner_id`) eslab qoladi va 20:00 dagi eslatmalar shu chatga keladi.
+
+**Fon rejimida (konsolsiz):** `start_hidden.vbs` ni ikki marta bosing.
+
+---
+
+## 4. Buyruqlar
+
+| Buyruq | Vazifasi |
+|--------|----------|
+| `/start` | Menyu + hafta kunlari tugmalari |
+| `/bugun` | Bugungi dars jadvali |
+| `/ertaga` | Ertangi dars jadvali |
+| `/hafta` | Butun hafta (chiroyli rasm) |
+| `/rasm` | Hafta jadvali - rasm (PNG) |
+| `/hozir` | Hozirgi yoki keyingi dars |
+| `/reload` | `schedule.json` ni qayta o'qish |
+| `/eslatma` | Yangi eslatma (fan + vazifa) |
+| `/eslatmalar` | Faol eslatmalar ro'yxati (o'chirish bilan) |
+| `/yangilandi` | «Dars jadvali yangilandi» — hammaga e'lon (rasm bilan) |
+| `/xabar <matn>` | Hammaga oddiy xabar yuborish |
+| `/users` | Foydalanuvchilar soni |
+| `/test` | 20:00 eslatmasini hozir sinash |
+| `/id` | Chat ID |
+
+**Tugmalar (pastda, yozish maydoni yonida):**
+
+Asosiy menyu:
+```
+[ 📅 Dars jadvali ]  [ 🔔 Eslatma ]
+[ ⏰ Hozirgi dars ]  [ 🗓 Butun hafta ]
+```
+
+`📅 Dars jadvali` bosilganda kunlar menyusi chiqadi:
+```
+[ 📅 Bugun ]      [ ➡️ Ertaga ]
+[ Dushanba ]      [ Seshanba ]
+[ Chorshanba ]    [ Payshanba ]
+[ Juma ]          [ Shanba ]
+[ 🗓 Butun hafta ]
+[ 🖼 Jadval rasmi ]
+```
+
+`🖼 Jadval rasmi` — haftalik jadvalni **chiroyli PNG rasm** ko'rinishida yuboradi
+(saqlash va ulashish uchun qulay).
+
+Yakshanba tugmasi yo'q.
+
+## 4.1. 🔔 Eslatmalar (fan + vazifa)
+
+Pastdagi **`🔔 Eslatma`** tugmasi (yoki `/eslatma`) — 3 qadamli so'rov:
+
+1. **Qaysi fan?** — jadvaldagi fanlar tugma bo'lib chiqadi
+   (yoki `✍️ Boshqa fan` → nomini yozasiz).
+2. **Vazifa nima?** — **majburiy**. Masalan: `mustaqil ish`, `referat`,
+   `3-mashq`, `testga tayyorlanish`. Kamida 3 belgi.
+3. **Qaysi kunga?** — `📅 Ertaga` / `📅 Bugun` / `🗓 Boshqa sana`
+   (`15.12` yoki `2026-12-15` ko'rinishida).
+
+So'ng eslatma **3 mahal** yuboriladi — muddatdan **bir kun oldin**:
+
+| Vaqt | Xabar |
+|------|-------|
+| **09:00** | 🔔 Eslatma 1/3 |
+| **15:00** | 🔔 Eslatma 2/3 |
+| **20:00** | 🔔 Eslatma 3/3 |
+
+**Misol:** bugun dushanba, ertaga matematikadan mustaqil ish topshirish kerak.
+`🔔 Eslatma` → `Amaliy matematika 1 (M)` → `Mustaqil ish` → `📅 Ertaga`.
+Natija: bugun **09:00, 15:00, 20:00** da uch marta eslatma keladi:
+
+```
+🔔 Eslatma 1/3
+
+📚 Amaliy matematika 1 (M)
+📝 Mustaqil ish
+🗓 Ertaga, 15-dekabr · 🕗 08:00–09:20 · 🚪 I/303
+
+⏳ Darsgacha: 15 soat 0 daqiqa
+```
+
+- Kech qo'shsangiz (masalan 17:00 da) — o'tib ketgan vaqtlar o'rniga
+  **darhol bitta** eslatma yuboriladi, qolganlari jadval bo'yicha.
+- Eslatmalar `reminders.json` da saqlanadi — bot qayta ishga tushsa ham yo'qolmaydi.
+- Ro'yxat va o'chirish: `/eslatmalar` (har biriga 🗑 tugmasi).
+
+## 4.2. 🧠 Intellekt (AI savol-javob)
+
+Menyudagi **`🧠 Intellekt`** tugmasi (yoki `/ai`) — istalgan savolga AI javob beradi.
+
+- Tugmani bosgach, oddiy matn yozing — AI javob beradi.
+- AI **jadvalni biladi**: «ertaga qaysi darslarim bor?» kabi savollarga aniq javob beradi.
+- Suhbat konteksti saqlanadi (oxirgi 12 xabar).
+- AI ulangan bo'lsa, menyu tugmalariga tegishli bo'lmagan har qanday matn ham AI ga ketadi.
+
+**Ulash** (`.env`) — 3 pog'onali zanjir, birinchisi ishlamasa keyingisiga o'tadi:
+
+```
+# 1) Google Gemini (asosiy)
+AI_API_KEY=...
+AI_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai
+AI_MODEL=gemini-flash-lite-latest
+AI_VISION_MODEL=gemini-flash-lite-latest
+
+# 2) Gemini zaxira model
+AI_FALLBACK_API_KEY=...
+AI_FALLBACK_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai
+AI_FALLBACK_MODEL=gemini-flash-latest
+AI_FALLBACK_VISION_MODEL=gemini-flash-latest
+
+# 3) OpenRouter (bepul modellar)
+AI_FALLBACK2_API_KEY=sk-or-...
+AI_FALLBACK2_BASE_URL=https://openrouter.ai/api/v1
+AI_FALLBACK2_MODEL=nvidia/nemotron-3.5-super-vl:free
+AI_FALLBACK2_VISION_MODEL=nvidia/nemotron-3.5-super-vl:free
+```
+
+**Bepul kalit olish:**
+
+| Provayder | Havola | Izoh |
+|---|---|---|
+| Google AI Studio | https://aistudio.google.com/apikey | Bepul limit, tez |
+| OpenRouter | https://openrouter.ai/keys | `:free` modellar (kuniga 50 so'rov) |
+| DeepSeek | https://platform.deepseek.com | Arzon, to'lovli |
+
+Kalit qo'shilgach botni qayta ishga tushiring. Kalit bo'lmasa — tugma
+qanday ulashni ko'rsatadi.
+
+**Rasm o'qish:** `AI_VISION_MODEL` ko'ruvchi model bo'lsa, bot jadval
+rasmidagi haftani o'zi aniqlaydi va o'tgan hafta bo'lsa ogohlantiradi.
+
+## 4.3. 📸 Jadval rasmini almashtirish
+
+Egasi botga jadval rasmini yuborsa, bot **eski jadvalni o'chirishdan oldin
+so'raydi**:
+
+```
+📥 Rasm qabul qilindi
+
+Bu jadval qaysi haftaga tegishli?
+[ 📅 Bu hafta ]   [ ➡️ Keyingi hafta ]
+[ ⬅️ O'tgan hafta ]
+[ ❌ Bekor qilish ]
+```
+
+- **Bu hafta / Keyingi hafta** → eski rasm o'chiriladi, yangisi saqlanadi va
+  hammaga «🔄 Dars jadvali yangilandi!» xabari ketadi.
+- **⬅️ O'tgan hafta** → ⚠️ *«Bu o'tgan haftadagi jadval»* degan ogohlantirish
+  chiqadi va **eski jadval o'chirilmaydi**.
+- AI vision ulangan bo'lsa, hafta **avtomatik** aniqlanadi va o'tgan hafta
+  bo'lsa darhol ogohlantiradi.
+
+## 5. Kunlik eslatma mantiqi
+
+- Har kuni **20:00** (Toshkent) — **ertangi** dars jadvali yuboriladi.
+- **Yakshanba 20:00** — butun **yangi hafta** jadvali yuboriladi.
+- Vaqtni o'zgartirish: `.env` da `REMIND_TIME=19:30`.
+
+## 6. Jadvalni yangilash
+
+Barcha ma'lumot `schedule.json` faylida. Tuzilishi:
+
+```json
+{
+  "days": {
+    "dushanba": [
+      {
+        "start": "08:00",
+        "end": "09:20",
+        "subject": "Amaliy matematika 1 (M)",
+        "room": "B-101",
+        "teacher": "Juraboyeva Sh."
+      }
+    ]
+  }
+}
+```
+
+O'zgartirgandan keyin botga `/reload` yuboring (yoki botni qayta ishga tushiring).
+
+**Muhim:** `schedule.json` o'zgarsa, bot buni **30 soniya ichida** sezadi va
+barcha foydalanuvchilarga avtomatik «🔄 Dars jadvali yangilandi!» xabarini
+hafta rasmi bilan yuboradi.
+
+## 6.1. Rasm yuborish → haftani tasdiqlash → hammaga e'lon
+
+Jadvalning yangi rasmini botga yuboring (faqat **egasi**):
+
+1. Rasmni botga tashlang.
+2. Bot so'raydi: **«Bu jadval qaysi haftaga tegishli?»**
+   - `📅 Bu hafta` / `➡️ Keyingi hafta` → eski rasm **o'chiriladi**,
+     yangisi saqlanadi va hammaga «🔄 Dars jadvali yangilandi!» ketadi.
+   - `⬅️ O'tgan hafta` → ⚠️ «Bu o'tgan haftadagi jadval» degan
+     ogohlantirish chiqadi, **eski jadval o'chirilmaydi**.
+   - `❌ Bekor qilish` → hech narsa o'zgarmaydi.
+3. Natija: `✅ Jadval almashtirildi · Qabul qildi: N ta foydalanuvchi`.
+
+AI vision (`AI_VISION_MODEL`) ulangan bo'lsa, hafta avtomatik aniqlanadi va
+o'tgan hafta bo'lsa darhol ogohlantiriladi (4.3 ga qarang).
+
+Foydalanuvchilar `state.json` dagi `users` ro'yxatida saqlanadi — botga
+`/start` bosgan har bir shaxsiy chat avtomatik qo'shiladi.
+
+### Qo'lda e'lon (terminaldan)
+
+```bat
+python announce.py                      :: hafta rasmi bilan
+python announce.py yangi.jpg            :: berilgan rasm bilan
+python announce.py yangi.jpg "Sarlavha" :: o'z matni bilan
+python announce.py --text "Matn"        :: faqat matn
+```
+
+## 6.2. Barqarorlik
+
+- Tarmoq uzilsa yoki xato bo'lsa, bot **o'zini qayta ishga tushiradi**
+  (5 → 10 → 20 … 180 soniya kutib).
+- Jadval o'zgarishini kuzatuvchi har **30 soniyada** tekshiradi.
+- **`SST Jadval Bot Watchdog`** vazifasi har **5 daqiqada** botni tekshiradi
+  va o'chgan bo'lsa avtomatik qayta yoqadi.
+
+## 7. Muhim eslatmalar
+
+- Bot **shu kompyuterda** ishlaydi.
+- Kompyuter **yoniq va siz tizimga kirgan** bo'lsa — bot avtomatik ishlaydi.
+- **Notbuk qopqog'i yopiq bo'lsa ham ishlaydi** (quvvatga ulangan bo'lsa):
+  `standby-timeout-ac=0`, `hibernate-timeout-ac=0`, qopqoq yopilganda
+  «hech narsa qilmaslik» sozlangan.
+- Kompyuter **butunlay o'chirilsa** — hech qanday lokal dastur ishlamaydi.
+  24/7 (o'chirilganda ham) kerak bo'lsa — **bulutga** joylashtirish kerak
+  (`Dockerfile`, `render.yaml`, `railway.json` tayyor).
+- Windowsda avtomatik ishga tushishi: `Win+R` → `shell:startup` →
+  `SST Jadval Bot.lnk`.
+
+## 8. Fayllar
+
+```
+tg_dars_bot/
+├── bot.py            # bot kodi
+├── ai.py             # AI provayderlar (Gemini + OpenRouter zaxira)
+├── week_image.py     # hafta jadvali rasm generatori
+├── paths.py          # fayl yo'llari (DATA_DIR — cloud uchun)
+├── announce.py       # «yangilandi» e'lonini qo'lda yuborish
+├── schedule.json     # dars jadvali (asosiy ma'lumot)
+├── reminders.json    # eslatmalar (fan + vazifa)
+├── state.json        # owner_id, users ro'yxati
+├── week.png          # hafta jadvali rasmi (kesh)
+├── incoming/         # egasi yuborgan rasmlar
+├── bot.log           # loglar
+├── .env / token.txt  # token va AI kalitlari (siz yaratasiz)
+├── requirements.txt  # kutubxonalar
+├── Dockerfile        # cloud uchun konteyner
+├── render.yaml       # Render.com sozlamasi
+├── railway.json      # Railway sozlamasi
+├── run_bot.bat       # ishga tushirish
+├── stop_bot.bat      # to'xtatish
+├── watchdog.ps1      # bot o'chsa qayta yoqadi (har 5 daqiqa)
+└── start_hidden.vbs  # konsolsiz ishga tushirish
+```
+
+## 9. Kompyuter yonganda avtomatik ishga tushish
+
+`SST Jadval Bot.lnk` yorlig'i **Startup** papkasiga qo'yilgan:
+
+```
+C:\Users\<siz>\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup\
+```
+
+Windows yoqilib, foydalanuvchi tizimga kirganda bot **konsolsiz** avtomatik
+ishga tushadi (`wscript.exe` → `start_hidden.vbs` → `pythonw.exe bot.py`).
+
+- **Tekshirish:** `Win+R` → `shell:startup` → `SST Jadval Bot.lnk` ko'rinishi kerak.
+- **O'chirish:** shu yorliqni Startup papkasidan olib tashlang.
+- Internet uzilsa yoki xato bo'lsa bot **o'zi qayta ishga tushadi**
+  (5 → 10 → 20 … 180 soniya kutib).

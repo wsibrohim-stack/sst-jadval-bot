@@ -1,0 +1,13 @@
+__pycache__/
+*.pyc
+*.pyo
+.env
+token.txt
+*.log
+state.json
+reminders.json
+week.png
+incoming/
+*.bat
+*.vbs
+*.ps1

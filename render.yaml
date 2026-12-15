@@ -1,0 +1,35 @@
+services:
+  - type: web
+    name: sst-jadval-bot
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /
+    autoDeploy: true
+    envVars:
+      - key: BOT_TOKEN
+        sync: false
+      - key: BOT_TZ
+        value: Asia/Tashkent
+      - key: REMIND_TIME
+        value: "20:00"
+      - key: AI_API_KEY
+        sync: false
+      - key: AI_BASE_URL
+        value: https://generativelanguage.googleapis.com/v1beta/openai
+      - key: AI_MODEL
+        value: gemini-flash-lite-latest
+      - key: AI_VISION_MODEL
+        value: gemini-flash-lite-latest
+      - key: AI_FALLBACK_API_KEY
+        sync: false
+      - key: AI_FALLBACK_BASE_URL
+        value: https://generativelanguage.googleapis.com/v1beta/openai
+      - key: AI_FALLBACK_MODEL
+        value: gemini-flash-latest
+      - key: AI_FALLBACK2_API_KEY
+        sync: false
+      - key: AI_FALLBACK2_BASE_URL
+        value: https://openrouter.ai/api/v1
+      - key: AI_FALLBACK2_MODEL
+        value: nvidia/nemotron-3.5-super-vl:free

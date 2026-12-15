@@ -1,0 +1,16 @@
+__pycache__/
+*.pyc
+*.pyo
+.env
+*.log
+.git
+.gitignore
+incoming/
+state.json
+reminders.json
+week.png
+token.txt
+run_bot.bat
+start_hidden.vbs
+stop_bot.bat
+README.md

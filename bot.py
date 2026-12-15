@@ -1,0 +1,1771 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+SST-101 — shaxsiy dars jadvali Telegram boti.
+
+Tugmalar pastda (yozish maydoni yonida) — ReplyKeyboard.
+Ikki bosqichli menyu: "📅 Dars jadvali" -> kunlar.
+"""
+from __future__ import annotations
+
+import asyncio
+import html
+import json
+import logging
+import os
+import re
+import sys
+import time
+import warnings
+from datetime import date, datetime, time as dt_time, timedelta
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from telegram import (
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    KeyboardButton,
+    ReplyKeyboardMarkup,
+    Update,
+)
+from telegram.constants import ParseMode
+from telegram.ext import (
+    Application,
+    CallbackQueryHandler,
+    CommandHandler,
+    ContextTypes,
+    ConversationHandler,
+    MessageHandler,
+    TypeHandler,
+    filters,
+)
+
+from week_image import render_week_image
+import ai
+
+# --------------------------------------------------------------------------
+# Sozlamalar
+# --------------------------------------------------------------------------
+BASE_DIR = Path(__file__).resolve().parent
+
+from paths import (DATA_DIR, INCOMING_DIR, LOG_FILE, REMINDERS_FILE,
+                   SCHEDULE_FILE, STATE_FILE, WEEK_IMAGE)
+
+LAST_MTIME: float | None = None
+
+TZ = ZoneInfo(os.getenv("BOT_TZ", "Asia/Tashkent"))
+REMIND_TIME = os.getenv("REMIND_TIME", "20:00")
+MAX_LEN = 3800
+
+DAYS = ["dushanba", "seshanba", "chorshanba", "payshanba", "juma", "shanba", "yakshanba"]
+DAYS_TITLE = ["DUSHANBA", "SESHANBA", "CHORSHANBA", "PAYSHANBA", "JUMA", "SHANBA", "YAKSHANBA"]
+MONTHS = ["yanvar", "fevral", "mart", "aprel", "may", "iyun",
+          "iyul", "avgust", "sentabr", "oktabr", "noyabr", "dekabr"]
+LINE = "━━━━━━━━━━━━━━━"
+
+logging.basicConfig(
+    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    level=logging.INFO,
+    handlers=[logging.StreamHandler(sys.stdout),
+              logging.FileHandler(LOG_FILE, encoding="utf-8")],
+)
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("apscheduler").setLevel(logging.WARNING)
+log = logging.getLogger("dars-bot")
+
+try:  # ConversationHandler haqidagi maslahat-oxirgi ogohlantirishni o'chiramiz
+    from telegram.warnings import PTBUserWarning
+
+    warnings.filterwarnings("ignore", category=PTBUserWarning)
+except Exception:  # noqa: BLE001
+    pass
+
+
+# --------------------------------------------------------------------------
+# Ma'lumotlar
+# --------------------------------------------------------------------------
+def _read_json(path: Path, default):
+    try:
+        with path.open("r", encoding="utf-8") as fh:
+            return json.load(fh)
+    except FileNotFoundError:
+        return default
+    except json.JSONDecodeError as exc:
+        log.error("%s buzilgan JSON: %s", path.name, exc)
+        return default
+
+
+def load_schedule() -> dict:
+    return _read_json(SCHEDULE_FILE, {"meta": {}, "days": {}})
+
+
+def load_state() -> dict:
+    return _read_json(STATE_FILE, {})
+
+
+def save_state(state: dict) -> None:
+    tmp = STATE_FILE.with_suffix(".tmp")
+    with tmp.open("w", encoding="utf-8") as fh:
+        json.dump(state, fh, ensure_ascii=False, indent=2)
+    tmp.replace(STATE_FILE)
+
+
+# --------------------------------------------------------------------------
+# Foydalanuvchilar
+# --------------------------------------------------------------------------
+def register_user(chat_id: int, name: str = "") -> None:
+    state = load_state()
+    users = state.setdefault("users", [])
+    if chat_id in users:
+        return
+    users.append(chat_id)
+    state.setdefault("names", {})[str(chat_id)] = name
+    if "owner_id" not in state:
+        state["owner_id"] = chat_id
+        state["owner_name"] = name
+    save_state(state)
+    log.info("Yangi foydalanuvchi: %s (%s)", chat_id, name)
+
+
+def is_owner(update: Update) -> bool:
+    return update.effective_chat.id == load_state().get("owner_id")
+
+
+def all_users() -> list[int]:
+    state = load_state()
+    users = list(state.get("users") or [])
+    owner = state.get("owner_id")
+    if owner and owner not in users:
+        users.append(owner)
+    return users
+
+
+async def broadcast(context: ContextTypes.DEFAULT_TYPE, text: str,
+                    photo: Path | None = None) -> int:
+    """Barcha ro'yxatdagi foydalanuvchilarga xabar (yoki rasm) yuboradi."""
+    blob = photo.read_bytes() if photo is not None else None
+    sent = 0
+    for chat_id in all_users():
+        try:
+            if blob is not None:
+                await context.bot.send_photo(
+                    chat_id, photo=blob, caption=text,
+                    parse_mode=ParseMode.HTML)
+            else:
+                await context.bot.send_message(
+                    chat_id, text, parse_mode=ParseMode.HTML)
+            sent += 1
+        except Exception as exc:
+            log.warning("Yuborilmadi %s: %s", chat_id, exc)
+        await asyncio.sleep(0.08)
+    return sent
+
+
+# --------------------------------------------------------------------------
+# Klaviaturalar — pastdagi (reply) tugmalar
+# --------------------------------------------------------------------------
+def kb_main() -> ReplyKeyboardMarkup:
+    return ReplyKeyboardMarkup(
+        [
+            [KeyboardButton("📅 Dars jadvali"), KeyboardButton("🔔 Eslatma")],
+            [KeyboardButton("⏰ Hozirgi dars"), KeyboardButton("🗓 Butun hafta")],
+            [KeyboardButton("🧠 Intellekt")],
+        ],
+        resize_keyboard=True,
+        is_persistent=True,
+        input_field_placeholder="Kunni tanlang yoki savol yozing…",
+    )
+
+
+def kb_days() -> ReplyKeyboardMarkup:
+    return ReplyKeyboardMarkup(
+        [
+            [KeyboardButton("📅 Bugun"), KeyboardButton("➡️ Ertaga")],
+            [KeyboardButton("Dushanba"), KeyboardButton("Seshanba")],
+            [KeyboardButton("Chorshanba"), KeyboardButton("Payshanba")],
+            [KeyboardButton("Juma"), KeyboardButton("Shanba")],
+            [KeyboardButton("🗓 Butun hafta")],
+            [KeyboardButton("🖼 Jadval rasmi")],
+        ],
+        resize_keyboard=True,
+        is_persistent=True,
+        input_field_placeholder="Kunni tanlang…",
+    )
+
+
+def kb_inline_days() -> InlineKeyboardMarkup:
+    """Eski xabarlar uchun (moslik uchun qoldirilgan)."""
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("Dushanba", callback_data="d:0"),
+         InlineKeyboardButton("Seshanba", callback_data="d:1")],
+        [InlineKeyboardButton("Chorshanba", callback_data="d:2"),
+         InlineKeyboardButton("Payshanba", callback_data="d:3")],
+        [InlineKeyboardButton("Juma", callback_data="d:4"),
+         InlineKeyboardButton("Shanba", callback_data="d:5")],
+        [InlineKeyboardButton("📅 Bugun", callback_data="t:0"),
+         InlineKeyboardButton("➡️ Ertaga", callback_data="t:1")],
+        [InlineKeyboardButton("🗓 Butun hafta", callback_data="w:all")],
+    ])
+
+
+# --------------------------------------------------------------------------
+# Formatlash
+# --------------------------------------------------------------------------
+def e(text) -> str:
+    return html.escape(str(text), quote=False)
+
+
+def fmt_date(d: date) -> str:
+    return f"{d.day}-{MONTHS[d.month - 1]}"
+
+
+def _minutes(hhmm: str) -> int | None:
+    try:
+        h, m = hhmm.split(":")
+        return int(h) * 60 + int(m)
+    except Exception:
+        return None
+
+
+def _lesson_card(index: int, item: dict, now: datetime | None) -> str:
+    start = item.get("start", "")
+    end = item.get("end", "")
+    subject = item.get("subject", "—")
+    room = item.get("room", "")
+    teacher = item.get("teacher", "")
+
+    time_txt = f"{start} – {end}" if start and end else (start or "")
+
+    badge = ""
+    if now and start:
+        s, en = _minutes(start), _minutes(end or start)
+        cur = now.hour * 60 + now.minute
+        if s is not None and en is not None and s <= cur <= en:
+            badge = "  <b>▶️ HOZIR</b>"
+
+    lines = [f"<b>{index}-dars</b>   🕗 <code>{e(time_txt)}</code>{badge}",
+             f"📚 <b>{e(subject)}</b>"]
+
+    extra = []
+    if room:
+        extra.append(f"🚪 <b>{e(room)}</b>")
+    if teacher:
+        extra.append(f"👤 {e(teacher)}")
+    if extra:
+        lines.append("  ".join(extra))
+
+    return "<blockquote>" + "\n".join(lines) + "</blockquote>"
+
+
+def render_day(day_index: int, target: date | None = None, title: str | None = None) -> str:
+    schedule = load_schedule()
+    meta = schedule.get("meta", {})
+
+    if day_index == 6:
+        return ("🌿 <b>Yakshanba</b>\n"
+                "<i>Dam olish kuni — dars yo'q.</i>")
+
+    items = schedule.get("days", {}).get(DAYS[day_index], []) or []
+
+    if title:
+        head = f"{title}"
+        if target is not None:
+            head += f"\n<i>{fmt_date(target)}"
+            if meta.get("group"):
+                head += f"  ·  {e(meta['group'])}"
+            head += "</i>"
+    else:
+        head = f"📅 <b>{DAYS_TITLE[day_index]}</b>"
+        if target is not None:
+            head += f"\n<i>{fmt_date(target)}"
+            if meta.get("group"):
+                head += f"  ·  {e(meta['group'])}"
+            head += "</i>"
+
+    if not items:
+        return head + f"\n{LINE}\n\n— Bu kunga dars qo'yilmagan."
+
+    now = datetime.now(TZ)
+    use_now = target is not None and target == now.date()
+
+    cards = [_lesson_card(i, it, now if use_now else None)
+             for i, it in enumerate(items, 1)]
+
+    return head + f"\n{LINE}\n\n" + "\n\n".join(cards)
+
+
+def render_week() -> str:
+    schedule = load_schedule()
+    meta = schedule.get("meta", {})
+    today = datetime.now(TZ).date()
+    monday = today - timedelta(days=today.weekday())
+
+    parts = ["🗓 <b>HAFTA JADVALI</b>"]
+    sub = []
+    if meta.get("group"):
+        sub.append(e(meta["group"]))
+    sub.append(f"{fmt_date(monday)} – {fmt_date(monday + timedelta(days=5))}")
+    parts.append(f"<i>{'  ·  '.join(sub)}</i>")
+    parts.append(LINE)
+    parts.append("")
+
+    for idx in range(6):
+        d = monday + timedelta(days=idx)
+        items = schedule.get("days", {}).get(DAYS[idx], []) or []
+        if not items:
+            parts.append(f"<b>{DAYS_TITLE[idx]}</b>  <i>{fmt_date(d)}</i> — <i>dars yo'q</i>")
+            parts.append("")
+            continue
+
+        parts.append(f"<b>{DAYS_TITLE[idx]}</b>  <i>{fmt_date(d)}</i>")
+        for i, it in enumerate(items, 1):
+            t = f"{it.get('start', '')}–{it.get('end', '')}"
+            room = f"  ·  🚪 {e(it.get('room'))}" if it.get("room") else ""
+            parts.append(f"  {i}. <code>{e(t)}</code>  {e(it.get('subject', '—'))}{room}")
+        parts.append("")
+
+    return "\n".join(parts).strip()
+
+
+def render_now() -> str:
+    now = datetime.now(TZ)
+    idx = now.weekday()
+    if idx == 6:
+        return "🌿 <b>Yakshanba</b>\n<i>Dam olish kuni.</i>"
+
+    items = load_schedule().get("days", {}).get(DAYS[idx], []) or []
+    if not items:
+        return "📭 <b>Bugun dars yo'q.</b>"
+
+    cur = now.hour * 60 + now.minute
+    for i, it in enumerate(items, 1):
+        s = _minutes(it.get("start", ""))
+        en = _minutes(it.get("end", ""))
+        if s is not None and en is not None and s <= cur <= en:
+            left = en - cur
+            return (f"▶️ <b>Hozir dars ketmoqda</b>\n{LINE}\n\n"
+                    f"{_lesson_card(i, it, now)}\n\n"
+                    f"⏳ Tugashiga <b>{left} daqiqa</b> qoldi.")
+
+    upcoming = [(i, it) for i, it in enumerate(items, 1)
+                if _minutes(it.get("start", "")) is not None
+                and _minutes(it.get("start", "")) > cur]
+    if upcoming:
+        i, it = upcoming[0]
+        wait = _minutes(it["start"]) - cur
+        h, m = divmod(wait, 60)
+        wait_txt = (f"{h} soat {m} daqiqa" if h else f"{m} daqiqa")
+        return (f"⏭ <b>Keyingi dars</b> — <b>{wait_txt}</b>dan keyin\n{LINE}\n\n"
+                f"{_lesson_card(i, it, None)}")
+
+    return "✅ <b>Bugungi darslar tugadi.</b>\n<i>Yaxshi dam oling!</i>"
+
+
+# --------------------------------------------------------------------------
+# Yuborish
+# --------------------------------------------------------------------------
+def _split(text: str, limit: int = MAX_LEN) -> list[str]:
+    chunks, buf = [], ""
+    for line in text.split("\n"):
+        if len(buf) + len(line) + 1 > limit:
+            chunks.append(buf)
+            buf = line
+        else:
+            buf = f"{buf}\n{line}" if buf else line
+    if buf:
+        chunks.append(buf)
+    return chunks
+
+
+async def send_rich(message, text: str, markup=None):
+    chunks = _split(text)
+    for i, chunk in enumerate(chunks):
+        await message.reply_text(
+            chunk,
+            parse_mode=ParseMode.HTML,
+            reply_markup=markup if i == len(chunks) - 1 else None,
+            disable_web_page_preview=True,
+        )
+
+
+# --------------------------------------------------------------------------
+# Handlerlar
+# --------------------------------------------------------------------------
+async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user = update.effective_user
+    chat = update.effective_chat
+
+    state = load_state()
+    if "owner_id" not in state:
+        state["owner_id"] = chat.id
+        state["owner_name"] = user.full_name if user else ""
+        save_state(state)
+        log.info("Owner qayd etildi: %s (%s)", chat.id, user.full_name if user else "?")
+
+    meta = load_schedule().get("meta", {})
+    text = (f"👋 <b>Salom, {e(user.first_name if user else 'do‘stim')}!</b>\n\n"
+            f"📚 <b>{e(meta.get('title', 'Dars jadvali'))}</b>\n")
+    if meta.get("institution"):
+        text += f"🏛 <i>{e(meta['institution'])}</i>\n"
+    if meta.get("group"):
+        text += f"👥 Guruh: <b>{e(meta['group'])}</b>\n"
+    text += (f"\n{LINE}\n"
+             "Pastdagi <b>📅 Dars jadvali</b> tugmasini bosing —\n"
+             "hafta kunlari chiqadi.\n\n"
+             "🔔 <b>Eslatma</b> tugmasi — fan va vazifani tanlab,\n"
+             "3 mahal eslatma olasiz "
+             f"(<code>{', '.join(REMIND_TIMES)}</code>).\n\n"
+             "🧠 <b>Intellekt</b> — istalgan savolingizga AI javob beradi.\n\n"
+             f"⏰ Har kuni <b>{REMIND_TIME}</b> da ertangi jadval eslatiladi.")
+
+    await send_rich(update.message, text, kb_main())
+
+
+async def show_day(update: Update, idx: int):
+    today = datetime.now(TZ).date()
+    target = today + timedelta(days=(idx - today.weekday()) % 7)
+    await send_rich(update.message, render_day(idx, target), kb_days())
+
+
+async def cmd_bugun(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    today = datetime.now(TZ).date()
+    await send_rich(update.message, render_day(today.weekday(), today, "📅 <b>BUGUN</b>"), kb_days())
+
+
+async def cmd_ertaga(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    tomorrow = datetime.now(TZ).date() + timedelta(days=1)
+    await send_rich(update.message,
+                    render_day(tomorrow.weekday(), tomorrow, "➡️ <b>ERTAGA</b>"), kb_days())
+
+
+async def cmd_hafta(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await send_week_image(update)
+
+
+async def cmd_hozir(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await send_rich(update.message, render_now(), kb_days())
+
+
+def ensure_week_image() -> Path:
+    """Jadval o'zgargan bo'lsa rasmni qayta chizadi."""
+    try:
+        stale = (not WEEK_IMAGE.exists()
+                 or SCHEDULE_FILE.stat().st_mtime > WEEK_IMAGE.stat().st_mtime)
+    except OSError:
+        stale = True
+    if stale:
+        render_week_image()
+    return WEEK_IMAGE
+
+
+async def send_week_image(update: Update):
+    path = ensure_week_image()
+    meta = load_schedule().get("meta", {})
+    caption = "🗓 <b>Hafta jadvali</b>"
+    if meta.get("group"):
+        caption += f"\n<i>{e(meta['group'])}</i>"
+    with path.open("rb") as photo:
+        await update.message.reply_photo(
+            photo=photo, caption=caption, parse_mode=ParseMode.HTML,
+            reply_markup=kb_days())
+
+
+async def cmd_rasm(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await send_week_image(update)
+
+
+# ---- avtomatik yangilanish kuzatuvchisi ---------------------------------
+async def watch_schedule(context: ContextTypes.DEFAULT_TYPE):
+    """schedule.json o'zgarganini kuzatadi va hammaga xabar yuboradi."""
+    global LAST_MTIME
+    try:
+        mtime = SCHEDULE_FILE.stat().st_mtime
+    except OSError:
+        return
+
+    if LAST_MTIME is None:
+        LAST_MTIME = mtime
+        return
+    if mtime <= LAST_MTIME:
+        return
+
+    LAST_MTIME = mtime
+    log.info("schedule.json o'zgardi — yangilanmoqda")
+
+    try:
+        photo = ensure_week_image()
+    except Exception as exc:
+        log.error("Rasm chizilmadi: %s", exc)
+        photo = None
+
+    sent = await broadcast(
+        context,
+        "🔄 <b>Dars jadvali yangilandi!</b>\n\nYangi jadval bilan tanishing 👇",
+        photo)
+    log.info("Yangilanish xabari: %s ta foydalanuvchiga yuborildi", sent)
+
+
+def _week_label(start: date, end: date) -> str:
+    return f"{start.day}-{MONTHS[start.month - 1]} – {end.day}-{MONTHS[end.month - 1]}"
+
+
+def replace_schedule_image(new_path: Path) -> Path:
+    """Eski jadval rasmini o'chirib, yangisini saqlaydi."""
+    state = load_state()
+    old = state.get("schedule_image")
+
+    INCOMING_DIR.mkdir(parents=True, exist_ok=True)
+    target = INCOMING_DIR / f"schedule_current{new_path.suffix or '.jpg'}"
+
+    if old:
+        old_path = Path(old)
+        if old_path.exists() and old_path.resolve() != target.resolve():
+            old_path.unlink(missing_ok=True)
+
+    target.write_bytes(new_path.read_bytes())
+    if new_path.resolve() != target.resolve():
+        new_path.unlink(missing_ok=True)
+
+    state["schedule_image"] = str(target)
+    state["schedule_image_at"] = datetime.now(TZ).isoformat(timespec="seconds")
+    save_state(state)
+    return target
+
+
+async def on_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Egasi rasm yuborganda: haftasini tekshiradi va tasdiqlash so'raydi."""
+    if not is_owner(update):
+        await update.message.reply_text("⛔ Rasmni faqat bot egasi yubora oladi.")
+        return
+
+    INCOMING_DIR.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now(TZ).strftime("%Y%m%d_%H%M%S")
+
+    if update.message.photo:
+        tg_file = await update.message.photo[-1].get_file()
+        path = INCOMING_DIR / f"jadval_{stamp}.jpg"
+    else:
+        tg_file = await update.message.document.get_file()
+        ext = Path(update.message.document.file_name or "img.jpg").suffix or ".jpg"
+        path = INCOMING_DIR / f"jadval_{stamp}{ext}"
+
+    await tg_file.download_to_drive(path)
+    log.info("Rasm saqlandi: %s", path)
+
+    state = load_state()
+    state["pending_photo"] = str(path)
+    save_state(state)
+
+    today = datetime.now(TZ).date()
+    week = None
+    if ai.vision_enabled():
+        try:
+            await update.message.chat.send_action("typing")
+        except Exception:  # noqa: BLE001
+            pass
+        week = await ai.read_schedule_dates(path)
+
+    if week and week.get("start") and week.get("end"):
+        try:
+            start = date.fromisoformat(str(week["start"]))
+            end = date.fromisoformat(str(week["end"]))
+        except ValueError:
+            start = end = None
+
+        if start and end:
+            if end < today:
+                path.unlink(missing_ok=True)
+                state = load_state()
+                state.pop("pending_photo", None)
+                save_state(state)
+                await update.message.reply_text(
+                    "⚠️ <b>Bu o'tgan haftadagi jadval!</b>\n\n"
+                    f"🗓 <b>{_week_label(start, end)}</b>\n"
+                    f"Bugun: {fmt_date(today)}\n\n"
+                    "Eski (joriy) jadval <b>o'chirilmadi</b>.\n"
+                    "Bu rasm yangilanish sifatida qabul qilinmadi.",
+                    parse_mode=ParseMode.HTML, reply_markup=kb_main())
+                return
+
+            kb = InlineKeyboardMarkup([[
+                InlineKeyboardButton("✅ Ha, almashtirish", callback_data="up:yes"),
+                InlineKeyboardButton("❌ Yo'q", callback_data="up:no"),
+            ]])
+            await update.message.reply_text(
+                "📥 <b>Rasm qabul qilindi</b>\n\n"
+                f"🗓 Hafta: <b>{_week_label(start, end)}</b>\n\n"
+                "Bu jadval bilan <b>eski jadval almashtirilsinmi?</b>\n"
+                "<i>Eski jadval o'chiriladi va hammaga xabar yuboriladi.</i>",
+                parse_mode=ParseMode.HTML, reply_markup=kb)
+            return
+
+    # AI yo'q yoki sanani o'qiy olmadi — haftani qo'lda so'raymiz
+    kb = InlineKeyboardMarkup([
+        [InlineKeyboardButton("📅 Bu hafta", callback_data="up:week:0"),
+         InlineKeyboardButton("➡️ Keyingi hafta", callback_data="up:week:1")],
+        [InlineKeyboardButton("⬅️ O'tgan hafta", callback_data="up:past")],
+        [InlineKeyboardButton("❌ Bekor qilish", callback_data="up:no")],
+    ])
+    await update.message.reply_text(
+        "📥 <b>Rasm qabul qilindi</b>\n\n"
+        "Bu jadval qaysi haftaga tegishli?\n\n"
+        "<i>«O'tgan hafta» tanlansa — eski jadval o'chirilmaydi.</i>",
+        parse_mode=ParseMode.HTML, reply_markup=kb)
+
+
+async def cmd_announce(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not is_owner(update):
+        await update.message.reply_text("⛔ Faqat bot egasi uchun.")
+        return
+    photo = ensure_week_image()
+    sent = await broadcast(
+        context,
+        "🔄 <b>Dars jadvali yangilandi!</b>\n\nYangi jadval 👇",
+        photo)
+    await update.message.reply_text(f"✅ {sent} ta foydalanuvchiga yuborildi.")
+
+
+async def cmd_broadcast(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not is_owner(update):
+        await update.message.reply_text("⛔ Faqat bot egasi uchun.")
+        return
+    text = " ".join(context.args or []).strip()
+    if not text:
+        await update.message.reply_text("Foydalanish: /xabar &lt;matn&gt;",
+                                        parse_mode=ParseMode.HTML)
+        return
+    sent = await broadcast(context, e(text))
+    await update.message.reply_text(f"✅ {sent} ta foydalanuvchiga yuborildi.")
+
+
+async def cmd_users(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not is_owner(update):
+        await update.message.reply_text("⛔ Faqat bot egasi uchun.")
+        return
+    await update.message.reply_text(
+        f"👥 <b>Foydalanuvchilar: {len(all_users())} ta</b>",
+        parse_mode=ParseMode.HTML)
+
+
+async def register_middleware(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    chat = update.effective_chat
+    user = update.effective_user
+    if chat and chat.type == "private":
+        register_user(chat.id, user.full_name if user else "")
+
+
+async def cmd_menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text(
+        "📋 <b>Asosiy menyu</b>\nPastdagi tugmalardan foydalaning.",
+        parse_mode=ParseMode.HTML, reply_markup=kb_main())
+
+
+async def cmd_id(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text(f"🆔 Chat ID: <code>{update.effective_chat.id}</code>",
+                                    parse_mode=ParseMode.HTML)
+
+
+async def cmd_reload(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    schedule = load_schedule()
+    days = sum(len(v or []) for v in schedule.get("days", {}).values())
+    await update.message.reply_text(
+        f"♻️ <b>Jadval qayta o'qildi</b>\n📚 Jami darslar: <b>{days}</b> ta.",
+        parse_mode=ParseMode.HTML, reply_markup=kb_main())
+
+
+async def cmd_test(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await daily_job(context)
+
+
+# --------------------------------------------------------------------------
+# INTELLEKT — AI savol-javob
+# --------------------------------------------------------------------------
+AI_NO_KEY = (
+    "🧠 <b>Intellekt</b>\n"
+    f"{LINE}\n\n"
+    "AI hali ulanmagan.\n\n"
+    "<b>Qanday ulash:</b>\n"
+    "<code>tg_dars_bot\\.env</code> fayliga qo'shing:\n\n"
+    "<code>AI_API_KEY=...</code>\n"
+    "<code>AI_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai</code>\n"
+    "<code>AI_MODEL=gemini-flash-lite-latest</code>\n\n"
+    "So'ng botni qayta ishga tushiring."
+)
+
+
+def ai_system_prompt() -> str:
+    today = datetime.now(TZ).date()
+    sched = load_schedule()
+    meta = sched.get("meta", {})
+
+    lines = [
+        "Sen SST-101 guruhi talabasining shaxsiy o'quv yordamchisisan.",
+        "Har doim o'zbek tilida (lotin alifbosida) javob ber.",
+        "Qisqa, aniq va amaliy javob ber. Keraksiz uzun matn yozma.",
+        "Javobni oddiy matnda yoz: Markdown belgilarini (** qalin **, # sarlavha,",
+        "``` kod bloki) ishlatma. Ro'yxat uchun «- » yoki raqamlardan foydalan.",
+        f"Bugun: {today.isoformat()}, {DAYS[today.weekday()]}.",
+    ]
+    if meta.get("group"):
+        lines.append(f"Guruh: {meta['group']}.")
+    if meta.get("institution"):
+        lines.append(f"Muassasa: {meta['institution']}.")
+
+    lines.append("")
+    lines.append("Talabaning haftalik dars jadvali:")
+    for idx in range(6):
+        items = sched.get("days", {}).get(DAYS[idx], []) or []
+        if not items:
+            lines.append(f"- {DAYS_TITLE[idx]}: dars yo'q")
+            continue
+        parts = [f"{it.get('start','')}-{it.get('end','')} {it.get('subject','')}"
+                 f"{' (' + str(it['room']) + ')' if it.get('room') else ''}"
+                 for it in items]
+        lines.append(f"- {DAYS_TITLE[idx]}: " + "; ".join(parts))
+
+    lines.append("")
+    lines.append("Jadval bo'yicha savol bersa — shu ma'lumotdan foydalan.")
+    lines.append("Bilmasang — taxmin qilma, aniq ayt.")
+    return "\n".join(lines)
+
+
+async def cmd_ai(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not ai.enabled():
+        await update.message.reply_text(AI_NO_KEY, parse_mode=ParseMode.HTML,
+                                        reply_markup=kb_main())
+        return
+
+    context.user_data["ai_history"] = []
+    await update.message.reply_text(
+        "🧠 <b>Intellekt</b>\n"
+        f"{LINE}\n\n"
+        "Endi istalgan savolingizni yozing — javob beraman.\n\n"
+        "<i>Masalan:</i>\n"
+        "• «Ertaga qaysi darslarim bor?»\n"
+        "• «Amaliy matematikadan nima o'rganishim kerak?»\n"
+        "• «Referat mavzusi taklif qil»",
+        parse_mode=ParseMode.HTML, reply_markup=kb_main())
+
+
+def _plain_ai(text: str) -> str:
+    """Model ba'zan Markdown qo'shadi — Telegram uchun tozalaymiz."""
+    for token in ("**", "__", "`"):
+        text = text.replace(token, "")
+    return text.strip()
+
+
+async def ai_answer(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not ai.enabled():
+        await update.message.reply_text(AI_NO_KEY, parse_mode=ParseMode.HTML,
+                                        reply_markup=kb_main())
+        return
+
+    question = (update.message.text or "").strip()
+    if not question:
+        return
+
+    history = list(context.user_data.get("ai_history") or [])
+    try:
+        await update.message.chat.send_action("typing")
+    except Exception:  # noqa: BLE001
+        pass
+
+    try:
+        answer = await ai.ask(question, system=ai_system_prompt(), history=history)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("AI xatosi: %s", exc)
+        await update.message.reply_text(
+            "⚠️ AI javob bermadi. Birozdan keyin qayta urinib ko'ring.",
+            reply_markup=kb_main())
+        return
+
+    if not answer:
+        await update.message.reply_text("🤷 AI bo'sh javob qaytardi.",
+                                        reply_markup=kb_main())
+        return
+
+    answer = _plain_ai(answer)
+    history += [{"role": "user", "content": question},
+                {"role": "assistant", "content": answer}]
+    context.user_data["ai_history"] = history[-12:]
+
+    for chunk in _split(answer, 3500):
+        await update.message.reply_text(chunk, reply_markup=kb_main(),
+                                        disable_web_page_preview=True)
+    log.info("AI javob berdi: %s belgi", len(answer))
+
+
+# ---- matnli tugmalar ------------------------------------------------------
+TEXT_ROUTES: dict[str, object] = {
+    "dars jadvali": "days",
+    "bugun": "bugun",
+    "ertaga": "ertaga",
+    "butun hafta": "hafta",
+    "hafta": "hafta",
+    "hozirgi dars": "hozir",
+    "hozir": "hozir",
+    "orqaga": "back",
+    "jadval rasmi": "rasm",
+    "rasm": "rasm",
+    "eslatmalar": "reminders",
+    "eslatma royxati": "reminders",
+    "eslatma ro yxati": "reminders",
+    "intellekt": "ai",
+    "ai": "ai",
+    "savol": "ai",
+    "savol javob": "ai",
+    "menu": "menu",
+    "menyu": "menu",
+    "dushanba": ("day", 0),
+    "seshanba": ("day", 1),
+    "chorshanba": ("day", 2),
+    "payshanba": ("day", 3),
+    "juma": ("day", 4),
+    "shanba": ("day", 5),
+}
+
+
+def normalize(text: str) -> str:
+    text = re.sub(r"[^\w\s]", " ", text, flags=re.UNICODE)
+    return re.sub(r"\s+", " ", text).strip().lower()
+
+
+async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    raw = update.message.text or ""
+    key = normalize(raw)
+    route = TEXT_ROUTES.get(key)
+
+    if route is None:
+        if ai.enabled():
+            await ai_answer(update, context)
+            return
+        await update.message.reply_text(
+            "🤔 Tushunmadim. Pastdagi tugmalardan foydalaning.",
+            reply_markup=kb_main())
+        return
+
+    if route == "days":
+        await update.message.reply_text("📅 <b>Qaysi kun?</b>",
+                                        parse_mode=ParseMode.HTML, reply_markup=kb_days())
+    elif route == "back":
+        await cmd_menu(update, context)
+    elif route == "menu":
+        await cmd_menu(update, context)
+    elif route == "bugun":
+        await cmd_bugun(update, context)
+    elif route == "ertaga":
+        await cmd_ertaga(update, context)
+    elif route == "hafta":
+        await cmd_hafta(update, context)
+    elif route == "hozir":
+        await cmd_hozir(update, context)
+    elif route == "rasm":
+        await cmd_rasm(update, context)
+    elif route == "reminders":
+        await cmd_reminders(update, context)
+    elif route == "remind":
+        await remind_entry(update, context)
+    elif route == "ai":
+        await cmd_ai(update, context)
+    elif isinstance(route, tuple) and route[0] == "day":
+        await show_day(update, route[1])
+
+
+class RemindEntry(filters.MessageFilter):
+    """«🔔 Eslatma» tugmasi / «eslatma» so'zi uchun filtr."""
+
+    def filter(self, message) -> bool:  # type: ignore[override]
+        key = normalize(message.text or "")
+        return key in {"eslatma", "eslatma qoshish", "eslatma qo shish",
+                       "yangi eslatma"}
+
+
+# ---- eski inline tugmalar (moslik) ---------------------------------------
+async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    data = query.data or ""
+
+    # --- jadval yangilanishini tasdiqlash ---
+    if data in {"up:yes", "up:no", "up:past"} or data.startswith("up:week:"):
+        if update.effective_chat.id != load_state().get("owner_id"):
+            await query.answer("⛔ Faqat bot egasi.", show_alert=True)
+            return
+        await query.answer()
+
+        state = load_state()
+        photo = state.pop("pending_photo", None)
+        save_state(state)
+
+        if photo and not Path(photo).exists():
+            photo = None
+
+        if data == "up:no":
+            if photo:
+                Path(photo).unlink(missing_ok=True)
+            await query.edit_message_text(
+                "❌ <b>Bekor qilindi.</b>\nEski jadval saqlanib qoldi.",
+                parse_mode=ParseMode.HTML)
+            return
+
+        if data == "up:past":
+            if photo:
+                Path(photo).unlink(missing_ok=True)
+            await query.edit_message_text(
+                "⚠️ <b>Bu o'tgan haftadagi jadval</b>\n\n"
+                "Eski (joriy) jadval <b>o'chirilmadi</b>.\n"
+                "Yangilanish bekor qilindi.",
+                parse_mode=ParseMode.HTML)
+            return
+
+        if not photo:
+            await query.edit_message_text(
+                "⚠️ Rasm topilmadi. Iltimos, qaytadan yuboring.",
+                parse_mode=ParseMode.HTML)
+            return
+
+        await query.edit_message_text("⏳ <b>Yuborilmoqda…</b>",
+                                      parse_mode=ParseMode.HTML)
+        try:
+            target = replace_schedule_image(Path(photo))
+        except Exception as exc:
+            log.error("Rasm almashtirilmadi: %s", exc)
+            await query.message.reply_text("⚠️ Rasmni saqlashda xato yuz berdi.",
+                                           reply_markup=kb_main())
+            return
+
+        try:
+            sent = await broadcast(
+                context,
+                "🔄 <b>Dars jadvali yangilandi!</b>\n\n"
+                "Eski jadval almashtirildi — yangisi 👇",
+                target)
+        except Exception as exc:
+            log.error("Broadcast xatosi: %s", exc)
+            sent = 0
+
+        log.info("Yangilanish e'loni: %s ta foydalanuvchiga", sent)
+        await query.message.reply_text(
+            f"✅ <b>Jadval almashtirildi</b>\n"
+            f"👥 Qabul qildi: <b>{sent}</b> ta foydalanuvchi.",
+            parse_mode=ParseMode.HTML, reply_markup=kb_main())
+        return
+
+    await query.answer()
+
+    if data.startswith("d:"):
+        idx = int(data.split(":")[1])
+        today = datetime.now(TZ).date()
+        target = today + timedelta(days=(idx - today.weekday()) % 7)
+        text = render_day(idx, target)
+    elif data == "t:0":
+        today = datetime.now(TZ).date()
+        text = render_day(today.weekday(), today, "📅 <b>BUGUN</b>")
+    elif data == "t:1":
+        tomorrow = datetime.now(TZ).date() + timedelta(days=1)
+        text = render_day(tomorrow.weekday(), tomorrow, "➡️ <b>ERTAGA</b>")
+    elif data == "w:all":
+        text = render_week()
+    else:
+        text = "Noma'lum buyruq."
+
+    try:
+        await query.edit_message_text(text, parse_mode=ParseMode.HTML,
+                                      reply_markup=kb_inline_days())
+    except Exception:
+        await query.message.reply_text(text, parse_mode=ParseMode.HTML,
+                                       reply_markup=kb_days())
+
+
+# --------------------------------------------------------------------------
+# Kunlik eslatma
+# --------------------------------------------------------------------------
+async def daily_job(context: ContextTypes.DEFAULT_TYPE):
+    state = load_state()
+    owner = state.get("owner_id")
+    if not owner:
+        log.warning("Eslatma yuborilmadi: owner_id yo'q (avval /start bosing).")
+        return
+
+    now = datetime.now(TZ)
+    if now.weekday() == 6:  # yakshanba — butun hafta rasmini yuboramiz
+        path = ensure_week_image()
+        with path.open("rb") as photo:
+            await context.bot.send_photo(
+                owner, photo=photo,
+                caption="🔔 <b>Yangi hafta jadvali</b>",
+                parse_mode=ParseMode.HTML, reply_markup=kb_main())
+        log.info("Yakshanba rasmi yuborildi (chat %s)", owner)
+        return
+
+    tomorrow = now.date() + timedelta(days=1)
+    text = "🔔 <b>Ertangi dars jadvali</b>\n\n" + render_day(tomorrow.weekday(), tomorrow)
+
+    chunks = _split(text)
+    for i, chunk in enumerate(chunks):
+        await context.bot.send_message(
+            owner, chunk, parse_mode=ParseMode.HTML,
+            reply_markup=kb_main() if i == len(chunks) - 1 else None,
+            disable_web_page_preview=True)
+    log.info("Eslatma yuborildi (chat %s)", owner)
+
+
+# --------------------------------------------------------------------------
+# ESLATMALAR — fan + vazifa, kuniga 3 mahal
+# --------------------------------------------------------------------------
+REMIND_TIMES = ["09:00", "15:00", "20:00"]
+# Kompyuter uyquda/o'chiq bo'lib qolsa ham, uyg'ongach (3 soat ichida)
+# o'tkazib yuborilgan vazifa bajariladi.
+JOB_KWARGS = {"misfire_grace_time": 3 * 3600, "coalesce": True}
+CATCHUP_WINDOW = 6 * 3600
+ASK_SUBJECT, ASK_TASK, ASK_WHEN = range(3)
+
+
+def _hm(value: str) -> tuple[int, int]:
+    try:
+        h, m = str(value).split(":")
+        return int(h), int(m)
+    except Exception:
+        return 0, 0
+
+
+def load_reminders() -> list[dict]:
+    data = _read_json(REMINDERS_FILE, {"items": []})
+    items = data.get("items") if isinstance(data, dict) else None
+    return [r for r in (items or []) if isinstance(r, dict)]
+
+
+def save_reminders(items: list[dict]) -> None:
+    tmp = REMINDERS_FILE.with_suffix(".tmp")
+    with tmp.open("w", encoding="utf-8") as fh:
+        json.dump({"items": items}, fh, ensure_ascii=False, indent=2)
+    tmp.replace(REMINDERS_FILE)
+
+
+def _new_rem_id() -> str:
+    return datetime.now(TZ).strftime("%y%m%d%H%M%S") + "-" + os.urandom(2).hex()
+
+
+def subjects_for_buttons() -> list[str]:
+    sched = load_schedule()
+    seen: list[str] = []
+    for day in DAYS[:6]:
+        for it in sched.get("days", {}).get(day, []) or []:
+            subj = str(it.get("subject", "")).strip()
+            if subj and subj not in seen:
+                seen.append(subj)
+    return seen
+
+
+def lesson_of(subject: str, d: date) -> dict | None:
+    sched = load_schedule()
+    items = sched.get("days", {}).get(DAYS[d.weekday()], []) or []
+    target = subject.strip().lower()
+    for it in items:
+        if str(it.get("subject", "")).strip().lower() == target:
+            return it
+    return None
+
+
+def reminder_slots(due: date) -> list[datetime]:
+    """Due kunidan bir kun oldin: 09:00, 15:00, 20:00."""
+    base = due - timedelta(days=1)
+    out = []
+    for hhmm in REMIND_TIMES:
+        h, m = _hm(hhmm)
+        out.append(datetime(base.year, base.month, base.day, h, m, tzinfo=TZ))
+    return out
+
+
+def _day_label(d: date) -> str:
+    today = datetime.now(TZ).date()
+    if d == today:
+        return "Bugun"
+    if d == today + timedelta(days=1):
+        return "Ertaga"
+    if d == today + timedelta(days=2):
+        return "Indinga"
+    return fmt_date(d)
+
+
+def reminder_text(rem: dict, index: int) -> str:
+    due = date.fromisoformat(rem["due"])
+    lesson = rem.get("lesson") or lesson_of(rem["subject"], due)
+
+    lines = [f"🔔 <b>Eslatma {index}/{len(REMIND_TIMES)}</b>", ""]
+    lines.append(f"📚 <b>{e(rem['subject'])}</b>")
+    lines.append(f"📝 {e(rem['task'])}")
+
+    row = f"🗓 <b>{_day_label(due)}</b>, {fmt_date(due)}"
+    if lesson:
+        h, m = _hm(lesson.get("start", ""))
+        if lesson.get("end"):
+            row += f" · 🕗 <code>{lesson.get('start')}–{lesson.get('end')}</code>"
+        if lesson.get("room"):
+            row += f" · 🚪 {e(lesson['room'])}"
+    else:
+        row += "  <i>(bu kunda jadvalda bu fan yo'q)</i>"
+    lines.append(row)
+
+    if lesson:
+        h, m = _hm(lesson.get("start", ""))
+        start = datetime(due.year, due.month, due.day, h, m, tzinfo=TZ)
+        delta = start - datetime.now(TZ)
+        if delta.total_seconds() > 0:
+            total = int(delta.total_seconds() // 60)
+            hh, mm = divmod(total, 60)
+            left = f"{hh} soat {mm} daqiqa" if hh else f"{mm} daqiqa"
+            lines += ["", f"⏳ Darsgacha: <b>{left}</b>"]
+
+    return "\n".join(lines)
+
+
+async def fire_reminder(context: ContextTypes.DEFAULT_TYPE):
+    rem_id, idx = context.job.data
+    items = load_reminders()
+    rem = next((r for r in items if r.get("id") == rem_id), None)
+
+    if not rem or rem.get("done") or idx in (rem.get("sent") or []):
+        return
+
+    try:
+        await context.bot.send_message(
+            rem["chat_id"], reminder_text(rem, idx + 1),
+            parse_mode=ParseMode.HTML, reply_markup=kb_main(),
+            disable_web_page_preview=True)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("Eslatma yuborilmadi %s: %s", rem.get("chat_id"), exc)
+        return
+
+    sent = sorted(set((rem.get("sent") or []) + [idx]))
+    rem["sent"] = sent
+
+    slots = reminder_slots(date.fromisoformat(rem["due"]))
+    now = datetime.now(TZ)
+    if all(w <= now or i in sent for i, w in enumerate(slots)):
+        rem["done"] = True
+        rem["done_at"] = now.isoformat(timespec="seconds")
+    save_reminders(items)
+    log.info("Eslatma %s/%s yuborildi: %s", idx + 1, len(REMIND_TIMES), rem["subject"])
+
+
+def schedule_reminder(queue, rem: dict) -> int:
+    """Kelgusi eslatma vazifalarini navbatga qo'yadi."""
+    now = datetime.now(TZ)
+    due = date.fromisoformat(rem["due"])
+    sent = set(rem.get("sent") or [])
+    placed = 0
+    for idx, when in enumerate(reminder_slots(due)):
+        if idx in sent or when <= now:
+            continue
+        queue.run_once(fire_reminder, when=when,
+                       data=(rem["id"], idx),
+                       name=f"rem:{rem['id']}:{idx}",
+                       job_kwargs=JOB_KWARGS)
+        placed += 1
+    return placed
+
+
+def restore_reminders(app: Application) -> None:
+    """Bot qayta ishga tushganda eslatmalarni tiklaydi."""
+    if app.job_queue is None:
+        return
+    now = datetime.now(TZ)
+    items = load_reminders()
+    changed = False
+    total = 0
+
+    for rem in items:
+        if rem.get("done"):
+            continue
+        try:
+            due = date.fromisoformat(rem["due"])
+        except Exception:
+            rem["done"] = True
+            changed = True
+            continue
+
+        slots = reminder_slots(due)
+        if all(s <= now for s in slots):
+            rem["done"] = True
+            changed = True
+            continue
+        total += schedule_reminder(app.job_queue, rem)
+
+    if changed:
+        save_reminders(items)
+    if total:
+        log.info("Tiklangan eslatmalar: %s ta vazifa", total)
+
+
+async def catch_up_reminders(app: Application) -> None:
+    """Kompyuter o'chiq/uyquda bo'lgani uchun o'tkazib yuborilgan eslatmalarni
+    uyg'ongach bir marta yuboradi (6 soatlik oyna ichida)."""
+    if app.job_queue is None:
+        return
+
+    now = datetime.now(TZ)
+    items = load_reminders()
+    changed = False
+    sent_count = 0
+
+    for rem in items:
+        if rem.get("done"):
+            continue
+        try:
+            due = date.fromisoformat(rem["due"])
+        except Exception:
+            continue
+        if due < now.date():
+            continue
+
+        slots = reminder_slots(due)
+        sent = set(rem.get("sent") or [])
+        missed = [i for i, w in enumerate(slots) if w <= now and i not in sent]
+        if not missed:
+            continue
+
+        latest = slots[missed[-1]]
+        fresh = (now - latest).total_seconds() <= CATCHUP_WINDOW
+
+        if fresh:
+            try:
+                await app.bot.send_message(
+                    rem["chat_id"],
+                    reminder_text(rem, missed[0] + 1) +
+                    "\n\n<i>⏰ Kechikkan eslatma — kompyuter o'chiq yoki uyquda edi.</i>",
+                    parse_mode=ParseMode.HTML, reply_markup=kb_main(),
+                    disable_web_page_preview=True)
+                sent_count += 1
+                log.info("Kechikkan eslatma yuborildi: %s", rem["subject"])
+            except Exception as exc:  # noqa: BLE001
+                log.warning("Kechikkan eslatma yuborilmadi: %s", exc)
+
+        rem["sent"] = sorted(sent | set(missed))
+        changed = True
+
+        if all(w <= now or i in set(rem["sent"]) for i, w in enumerate(slots)):
+            rem["done"] = True
+
+    if changed:
+        save_reminders(items)
+    if sent_count:
+        log.info("Kechikkan eslatmalar: %s ta yuborildi", sent_count)
+
+
+def _ask_task_text(subject: str) -> str:
+    return (f"🔔 <b>Yangi eslatma</b>\n{LINE}\n\n"
+            f"📚 Fan: <b>{e(subject)}</b>\n\n"
+            "<b>2/3.</b> Vazifa nima?\n"
+            "<i>Majburiy — masalan: «mustaqil ish», «referat», "
+            "«testga tayyorlanish»</i>")
+
+
+def _when_kb() -> InlineKeyboardMarkup:
+    today = datetime.now(TZ).date()
+    tomorrow = today + timedelta(days=1)
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton(f"📅 Ertaga ({fmt_date(tomorrow)})",
+                              callback_data="when:tomorrow")],
+        [InlineKeyboardButton(f"📅 Bugun ({fmt_date(today)})",
+                              callback_data="when:today")],
+        [InlineKeyboardButton("🗓 Boshqa sana", callback_data="when:custom")],
+        [InlineKeyboardButton("❌ Bekor qilish", callback_data="cancel")],
+    ])
+
+
+def _when_text(context) -> str:
+    subject = context.user_data.get("subject", "")
+    task = context.user_data.get("task", "")
+    return (f"🔔 <b>Yangi eslatma</b>\n{LINE}\n\n"
+            f"📚 Fan: <b>{e(subject)}</b>\n"
+            f"📝 Vazifa: <b>{e(task)}</b>\n\n"
+            "<b>3/3.</b> Qaysi kunga?\n"
+            f"<i>Eslatmalar oldingi kuni {', '.join(REMIND_TIMES)} da yuboriladi.</i>")
+
+
+# ---- 1-qadam: fan --------------------------------------------------------
+async def remind_entry(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    context.user_data.clear()
+    subs = subjects_for_buttons()
+    context.user_data["subs"] = subs
+
+    rows, row = [], []
+    for i, s in enumerate(subs):
+        row.append(InlineKeyboardButton(s[:30], callback_data=f"sub:{i}"))
+        if len(row) == 2:
+            rows.append(row)
+            row = []
+    if row:
+        rows.append(row)
+    rows.append([InlineKeyboardButton("✍️ Boshqa fan", callback_data="sub:manual")])
+    rows.append([InlineKeyboardButton("❌ Bekor qilish", callback_data="cancel")])
+
+    await update.message.reply_text(
+        f"🔔 <b>Yangi eslatma</b>\n{LINE}\n\n<b>1/3.</b> Qaysi fan?",
+        parse_mode=ParseMode.HTML, reply_markup=InlineKeyboardMarkup(rows))
+    return ASK_SUBJECT
+
+
+async def remind_pick_subject(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    await query.answer()
+    data = query.data or ""
+
+    if data == "sub:manual":
+        await query.edit_message_text(
+            f"🔔 <b>Yangi eslatma</b>\n{LINE}\n\n"
+            "✍️ <b>Fan nomini yozing:</b>",
+            parse_mode=ParseMode.HTML)
+        return ASK_SUBJECT
+
+    try:
+        idx = int(data.split(":", 1)[1])
+        subject = context.user_data["subs"][idx]
+    except Exception:
+        await query.edit_message_text("⚠️ Fan topilmadi. Qaytadan boshlang.")
+        return ConversationHandler.END
+
+    context.user_data["subject"] = subject
+    await query.edit_message_text(_ask_task_text(subject),
+                                  parse_mode=ParseMode.HTML)
+    return ASK_TASK
+
+
+async def remind_manual_subject(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    text = (update.message.text or "").strip()
+    if normalize(text) in TEXT_ROUTES:
+        await on_text(update, context)
+        return ConversationHandler.END
+    if len(text) < 2:
+        await update.message.reply_text("⚠️ Fan nomini yozing.")
+        return ASK_SUBJECT
+
+    context.user_data["subject"] = text
+    await update.message.reply_text(_ask_task_text(text),
+                                    parse_mode=ParseMode.HTML)
+    return ASK_TASK
+
+
+# ---- 2-qadam: vazifa (majburiy) -----------------------------------------
+async def remind_task(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    text = (update.message.text or "").strip()
+    if normalize(text) in TEXT_ROUTES:
+        await on_text(update, context)
+        return ConversationHandler.END
+    if len(text) < 3:
+        await update.message.reply_text(
+            "⚠️ Vazifa <b>majburiy</b>.\n"
+            "Nima qilish kerakligini yozing (kamida 3 belgi).",
+            parse_mode=ParseMode.HTML)
+        return ASK_TASK
+
+    context.user_data["task"] = text
+    await update.message.reply_text(_when_text(context),
+                                    parse_mode=ParseMode.HTML,
+                                    reply_markup=_when_kb())
+    return ASK_WHEN
+
+
+# ---- 3-qadam: qaysi kunga -----------------------------------------------
+async def remind_pick_when(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    await query.answer()
+    data = query.data or ""
+    today = datetime.now(TZ).date()
+
+    if data == "cancel":
+        context.user_data.clear()
+        await query.edit_message_text("❌ <b>Bekor qilindi.</b>",
+                                      parse_mode=ParseMode.HTML)
+        return ConversationHandler.END
+
+    if data == "when:custom":
+        await query.edit_message_text(
+            "🗓 <b>Sanani yozing</b>\n"
+            "<i>Masalan: <code>15.12</code> yoki <code>2026-12-15</code></i>",
+            parse_mode=ParseMode.HTML)
+        return ASK_WHEN
+
+    due = today + timedelta(days=1) if data == "when:tomorrow" else today
+    return await _create_reminder(query.message, context, due)
+
+
+def _parse_date(text: str) -> date | None:
+    raw = str(text).strip().replace("/", ".").replace("-", ".")
+    parts = [p for p in raw.split(".") if p]
+    today = datetime.now(TZ).date()
+    try:
+        nums = [int(p) for p in parts]
+    except ValueError:
+        return None
+
+    if len(nums) == 3:
+        a, b, c = nums
+        if a > 31:            # yyyy.mm.dd
+            y, m, d = a, b, c
+        else:                 # dd.mm.yyyy
+            d, m, y = a, b, c
+        try:
+            return date(y, m, d)
+        except ValueError:
+            return None
+
+    if len(nums) == 2:
+        d, m = nums
+        try:
+            guess = date(today.year, m, d)
+        except ValueError:
+            return None
+        if guess < today - timedelta(days=180):
+            try:
+                guess = date(today.year + 1, m, d)
+            except ValueError:
+                return None
+        return guess
+    return None
+
+
+async def remind_custom_date(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    text = (update.message.text or "").strip()
+    if normalize(text) in TEXT_ROUTES:
+        await on_text(update, context)
+        return ConversationHandler.END
+
+    due = _parse_date(text)
+    today = datetime.now(TZ).date()
+    if due is None:
+        await update.message.reply_text(
+            "⚠️ Sanani tushunmadim.\n"
+            "<i>Masalan: <code>15.12</code> yoki <code>2026-12-15</code></i>",
+            parse_mode=ParseMode.HTML)
+        return ASK_WHEN
+    if due < today:
+        await update.message.reply_text("⚠️ Bu sana o'tib ketgan. Boshqa sana yozing.")
+        return ASK_WHEN
+
+    return await _create_reminder(update.message, context, due)
+
+
+async def _create_reminder(message, context, due: date):
+    subject = context.user_data.get("subject") or "—"
+    task = context.user_data.get("task") or "—"
+
+    rem = {
+        "id": _new_rem_id(),
+        "chat_id": message.chat_id,
+        "subject": subject,
+        "task": task,
+        "due": due.isoformat(),
+        "created": datetime.now(TZ).isoformat(timespec="seconds"),
+        "sent": [],
+        "done": False,
+    }
+    lesson = lesson_of(subject, due)
+    if lesson:
+        rem["lesson"] = {k: lesson[k] for k in ("start", "end", "room", "teacher")
+                         if lesson.get(k)}
+
+    items = load_reminders()
+    items.append(rem)
+    save_reminders(items)
+
+    now = datetime.now(TZ)
+    slots = reminder_slots(due)
+    passed = [i for i, w in enumerate(slots) if w <= now]
+
+    # O'tib ketgan vaqtlar o'rniga bittasini darhol yuboramiz
+    immediate = passed[0] if passed else None
+    if immediate is not None:
+        rem["sent"] = list(passed)
+
+    placed = schedule_reminder(context.job_queue, rem)
+    if not placed and immediate is None:
+        immediate = 0
+        rem["sent"] = [0]
+    if placed == 0:
+        rem["done"] = True
+    save_reminders(items)
+
+    if immediate is not None:
+        await message.reply_text(reminder_text(rem, immediate + 1),
+                                 parse_mode=ParseMode.HTML,
+                                 reply_markup=kb_main())
+
+    slot_lines = []
+    for idx, when in enumerate(slots):
+        if idx in (rem.get("sent") or []):
+            slot_lines.append(f"  ✅ <code>{when:%H:%M}</code>  <i>{when:%d-%m} · yuborildi</i>")
+        elif when <= now:
+            slot_lines.append(f"  ⏭ <code>{when:%H:%M}</code>  <i>{when:%d-%m} · o'tdi</i>")
+        else:
+            slot_lines.append(f"  🔔 <code>{when:%H:%M}</code>  <i>{when:%d-%m}</i>")
+
+    lines = [f"✅ <b>Eslatma qo'shildi!</b>", LINE, "",
+             f"📚 Fan: <b>{e(subject)}</b>",
+             f"📝 Vazifa: <b>{e(task)}</b>",
+             f"🗓 Muddat: <b>{_day_label(due)}</b>, {fmt_date(due)}"]
+    if lesson:
+        t = f"{lesson.get('start','')}–{lesson.get('end','')}"
+        room = f" · 🚪 {e(lesson['room'])}" if lesson.get("room") else ""
+        lines.append(f"🕗 Dars: <code>{t}</code>{room}")
+    lines += ["", "<b>Eslatma vaqtlari:</b>"] + slot_lines
+
+    context.user_data.clear()
+    await message.reply_text("\n".join(lines), parse_mode=ParseMode.HTML,
+                             reply_markup=kb_main())
+    log.info("Eslatma qo'shildi: %s | %s | %s", subject, task, due)
+    return ConversationHandler.END
+
+
+async def remind_cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    context.user_data.clear()
+    if update.callback_query:
+        await update.callback_query.answer()
+        await update.callback_query.edit_message_text("❌ <b>Bekor qilindi.</b>",
+                                                      parse_mode=ParseMode.HTML)
+    else:
+        await update.message.reply_text("❌ Bekor qilindi.", reply_markup=kb_main())
+    return ConversationHandler.END
+
+
+async def cmd_reminders(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    chat_id = update.effective_chat.id
+    today = datetime.now(TZ).date()
+    items = [r for r in load_reminders()
+             if not r.get("done") and r.get("chat_id") == chat_id]
+
+    if not items:
+        await update.message.reply_text(
+            "📭 <b>Hozircha eslatma yo'q.</b>\n\n"
+            "qo'shish uchun <b>🔔 Eslatma</b> tugmasini bosing.",
+            parse_mode=ParseMode.HTML, reply_markup=kb_main())
+        return
+
+    lines = [f"🔔 <b>Faol eslatmalar: {len(items)} ta</b>", LINE, ""]
+    kb_rows = []
+    for n, r in enumerate(sorted(items, key=lambda x: x.get("due", "")), 1):
+        due = date.fromisoformat(r["due"])
+        mark = "" if due >= today else " ⚠️"
+        lines.append(f"<b>{n}.</b> 📚 {e(r['subject'])}{mark}")
+        lines.append(f"     📝 {e(r['task'])}")
+        lines.append(f"     🗓 {_day_label(due)}, {fmt_date(due)}")
+        lines.append("")
+        kb_rows.append([InlineKeyboardButton(
+            f"🗑 {n}. {r['subject'][:24]}", callback_data=f"rem:del:{r['id']}")])
+
+    await update.message.reply_text(
+        "\n".join(lines), parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(kb_rows))
+
+
+async def on_rem_delete(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    await query.answer()
+    rem_id = (query.data or "").split("rem:del:", 1)[-1]
+
+    items = load_reminders()
+    found = next((r for r in items if r.get("id") == rem_id), None)
+    if not found:
+        await query.edit_message_text("⚠️ Eslatma topilmadi.")
+        return
+
+    items = [r for r in items if r.get("id") != rem_id]
+    save_reminders(items)
+    for idx in range(len(REMIND_TIMES)):
+        for job in context.job_queue.get_jobs_by_name(f"rem:{rem_id}:{idx}"):
+            job.schedule_removal()
+
+    await query.edit_message_text(
+        f"🗑 <b>O'chirildi</b>\n📚 {e(found['subject'])}\n📝 {e(found['task'])}",
+        parse_mode=ParseMode.HTML)
+
+
+# --------------------------------------------------------------------------
+# Ishga tushirish
+# --------------------------------------------------------------------------
+def load_token() -> str | None:
+    token = os.getenv("BOT_TOKEN")
+    if token:
+        return token.strip()
+
+    env_file = BASE_DIR / ".env"
+    if env_file.exists():
+        for line in env_file.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if line.startswith("BOT_TOKEN"):
+                return line.split("=", 1)[1].strip().strip("\"'")
+
+    token_file = BASE_DIR / "token.txt"
+    if token_file.exists():
+        value = token_file.read_text(encoding="utf-8").strip()
+        if value:
+            return value
+    return None
+
+
+def parse_hhmm(value: str) -> dt_time:
+    try:
+        h, m = value.split(":")
+        return dt_time(int(h), int(m), tzinfo=TZ)
+    except Exception:
+        log.warning("REMIND_TIME noto'g'ri (%s), 20:00 ishlatiladi.", value)
+        return dt_time(20, 0, tzinfo=TZ)
+
+
+async def post_init(app: Application):
+    await app.bot.set_my_commands([
+        ("start", "Menyu"),
+        ("bugun", "Bugungi dars jadvali"),
+        ("ertaga", "Ertangi dars jadvali"),
+        ("hafta", "Butun hafta"),
+        ("rasm", "Hafta jadvali — rasm"),
+        ("eslatma", "Eslatma qo'shish (fan + vazifa)"),
+        ("eslatmalar", "Faol eslatmalar"),
+        ("ai", "Intellekt — savol-javob"),
+        ("hozir", "Hozirgi / keyingi dars"),
+        ("id", "Chat ID"),
+    ])
+    restore_reminders(app)
+    await catch_up_reminders(app)
+
+
+def build_app(token: str) -> Application:
+    app = (
+        Application.builder()
+        .token(token)
+        .post_init(post_init)
+        .connect_timeout(20)
+        .read_timeout(30)
+        .get_updates_read_timeout(40)
+        .build()
+    )
+
+    app.add_handler(TypeHandler(Update, register_middleware), group=-1)
+
+    conv = ConversationHandler(
+        entry_points=[
+            CommandHandler(["eslatma", "qoshish"], remind_entry),
+            MessageHandler(filters.TEXT & ~filters.COMMAND & RemindEntry(),
+                           remind_entry),
+        ],
+        states={
+            ASK_SUBJECT: [
+                CallbackQueryHandler(remind_pick_subject, pattern=r"^sub:"),
+                CallbackQueryHandler(remind_cancel, pattern=r"^cancel$"),
+                MessageHandler(filters.TEXT & ~filters.COMMAND, remind_manual_subject),
+            ],
+            ASK_TASK: [
+                MessageHandler(filters.TEXT & ~filters.COMMAND, remind_task),
+            ],
+            ASK_WHEN: [
+                CallbackQueryHandler(remind_pick_when, pattern=r"^(when:|cancel)"),
+                MessageHandler(filters.TEXT & ~filters.COMMAND, remind_custom_date),
+            ],
+        },
+        fallbacks=[CommandHandler(["bekor", "cancel"], remind_cancel)],
+        allow_reentry=True,
+        conversation_timeout=600,
+    )
+    app.add_handler(conv)
+
+    app.add_handler(CommandHandler("start", cmd_start))
+    app.add_handler(CommandHandler(["menu", "menyu"], cmd_menu))
+    app.add_handler(CommandHandler(["bugun", "today"], cmd_bugun))
+    app.add_handler(CommandHandler(["ertaga", "tomorrow"], cmd_ertaga))
+    app.add_handler(CommandHandler(["hafta", "week"], cmd_hafta))
+    app.add_handler(CommandHandler(["hozir", "now"], cmd_hozir))
+    app.add_handler(CommandHandler(["rasm", "image"], cmd_rasm))
+    app.add_handler(CommandHandler(["yangilandi", "announce"], cmd_announce))
+    app.add_handler(CommandHandler(["xabar", "broadcast"], cmd_broadcast))
+    app.add_handler(CommandHandler("eslatmalar", cmd_reminders))
+    app.add_handler(CommandHandler(["ai", "intellekt", "savol"], cmd_ai))
+    app.add_handler(CommandHandler("users", cmd_users))
+    app.add_handler(CommandHandler("id", cmd_id))
+    app.add_handler(CommandHandler("reload", cmd_reload))
+    app.add_handler(CommandHandler("test", cmd_test))
+    app.add_handler(MessageHandler(filters.PHOTO | filters.Document.IMAGE, on_photo))
+    app.add_handler(CallbackQueryHandler(on_rem_delete, pattern=r"^rem:del:"))
+    app.add_handler(CallbackQueryHandler(on_callback))
+    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_text))
+
+    app.job_queue.run_daily(daily_job, time=parse_hhmm(REMIND_TIME),
+                            name="kunlik-eslatma", job_kwargs=JOB_KWARGS)
+    app.job_queue.run_repeating(watch_schedule, interval=30, first=10,
+                                name="jadval-kuzatuvchisi")
+    return app
+
+
+def main() -> int:
+    token = load_token()
+    if not token or ":" not in token:
+        print("\n❌ BOT_TOKEN topilmadi. .env fayliga BOT_TOKEN=... yozing.\n")
+        raise SystemExit(1)
+
+    schedule = load_schedule()
+    total = sum(len(v or []) for v in schedule.get("days", {}).values())
+    log.info("Jadval yuklandi: %s ta dars | eslatma %s (%s)",
+             total, REMIND_TIME, TZ.key)
+
+    app = build_app(token)
+    log.info("Bot ishga tushdi.")
+    app.run_polling(allowed_updates=Update.ALL_TYPES, drop_pending_updates=True)
+    return 0
+
+
+def start_health_server() -> None:
+    """Bulut (Render/Railway) uchun: PORT berilgan bo'lsa, oddiy HTTP javob."""
+    port = os.getenv("PORT")
+    if not port:
+        return
+
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            body = b"SST Jadval Bot ishlayapti"
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):  # noqa: D102
+            pass
+
+    try:
+        server = ThreadingHTTPServer(("0.0.0.0", int(port)), Handler)
+    except OSError as exc:
+        log.warning("Health server ishga tushmadi: %s", exc)
+        return
+
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    log.info("Health server: :%s", port)
+
+
+def run_forever() -> None:
+    """Tarmoq uzilsa yoki xato bo'lsa — bot o'zini qayta ishga tushiradi."""
+    delay = 5
+    while True:
+        try:
+            code = main()
+        except SystemExit:
+            raise
+        except KeyboardInterrupt:
+            log.info("To'xtatildi (Ctrl+C).")
+            return
+        except Exception as exc:  # noqa: BLE001
+            log.exception("Kutilmagan xato: %s", exc)
+            code = 1
+
+        if code == 0:
+            return
+
+        log.warning("⚠️ Bot to'xtadi. %s soniyadan keyin qayta urinadi…", delay)
+        time.sleep(delay)
+        delay = min(delay * 2, 180)
+
+
+if __name__ == "__main__":
+    start_health_server()
+    run_forever()

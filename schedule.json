@@ -1,0 +1,140 @@
+{
+  "meta": {
+    "title": "SST-101 dars jadvali",
+    "group": "SST-101",
+    "institution": "Toshkent Menejment va Iqtisodiyot Instituti",
+    "address": "Shota Rustaveli 114",
+    "timezone": "Asia/Tashkent",
+    "valid_from": "2026-12-13",
+    "valid_to": "2026-12-19",
+    "source": "time.edupage.org",
+    "note": "Jadval har hafta takrorlanadi. O'zgarish bo'lsa schedule.json yangilanadi.",
+    "updated_at": "2026-12-14T17:05:07"
+  },
+  "days": {
+    "dushanba": [
+      {
+        "start": "08:00",
+        "end": "09:20",
+        "subject": "Amaliy matematika 1 (M)",
+        "room": "B zal",
+        "teacher": "Juraboyeva Sh."
+      },
+      {
+        "start": "09:30",
+        "end": "10:50",
+        "subject": "Amaliy matematika 1 (A)",
+        "room": "I/306",
+        "teacher": "Juraboyeva Sh."
+      },
+      {
+        "start": "11:00",
+        "end": "12:20",
+        "subject": "IAKT (M)",
+        "room": "I/301",
+        "teacher": "Olimov S."
+      },
+      {
+        "start": "13:00",
+        "end": "14:20",
+        "subject": "IAKT (M)",
+        "room": "I/203",
+        "teacher": "Olimov S."
+      }
+    ],
+    "seshanba": [
+      {
+        "start": "08:00",
+        "end": "09:20",
+        "subject": "Amaliy matematika 1 (M)",
+        "room": "I/303",
+        "teacher": "Juraboyeva Sh."
+      },
+      {
+        "start": "09:30",
+        "end": "10:50",
+        "subject": "Amaliy matematika 1 (A)",
+        "room": "I/409",
+        "teacher": "Juraboyeva Sh."
+      }
+    ],
+    "chorshanba": [
+      {
+        "start": "08:00",
+        "end": "09:20",
+        "subject": "Falsafa (M)",
+        "room": "A zal",
+        "teacher": "Ismayilov A."
+      },
+      {
+        "start": "09:30",
+        "end": "10:50",
+        "subject": "Xorijiy til",
+        "room": "I/406",
+        "teacher": "Abduxafizova N."
+      }
+    ],
+    "payshanba": [
+      {
+        "start": "08:00",
+        "end": "09:20",
+        "subject": "IAKT (A)",
+        "room": "II/311",
+        "teacher": "Normurodov T."
+      },
+      {
+        "start": "09:30",
+        "end": "10:50",
+        "subject": "Xorijiy til",
+        "room": "I/104",
+        "teacher": "Abduxafizova N."
+      },
+      {
+        "start": "11:00",
+        "end": "12:20",
+        "subject": "Xorijiy til",
+        "room": "I/211",
+        "teacher": "Abduxafizova N."
+      },
+      {
+        "start": "13:00",
+        "end": "14:20",
+        "subject": "Dinshunoslik (S)",
+        "room": "I/309",
+        "teacher": "Xatamov Sh."
+      }
+    ],
+    "juma": [
+      {
+        "start": "08:00",
+        "end": "09:20",
+        "subject": "Amaliy matematika 1 (A)",
+        "room": "I/104",
+        "teacher": "Juraboyeva Sh."
+      },
+      {
+        "start": "09:30",
+        "end": "10:50",
+        "subject": "Falsafa (M)",
+        "room": "A zal",
+        "teacher": "Ismayilov A."
+      },
+      {
+        "start": "11:00",
+        "end": "12:20",
+        "subject": "Dinshunoslik (M)",
+        "room": "A zal",
+        "teacher": "Karimova S."
+      },
+      {
+        "start": "13:00",
+        "end": "14:20",
+        "subject": "Falsafa (S)",
+        "room": "II/205",
+        "teacher": "Ismayilov A."
+      }
+    ],
+    "shanba": [],
+    "yakshanba": []
+  }
+}
