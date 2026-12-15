@@ -38,6 +38,7 @@ INTERVAL = 20
 
 STATE_LOCK = threading.Lock()
 _last_push: dict[str, float] = {}
+_found: set[str] = set()
 
 
 def enabled() -> bool:
@@ -77,6 +78,27 @@ def _remote(name: str):
     return raw, data.get("sha")
 
 
+def _ensure_branch() -> bool:
+    """`data` tarmog'i bo'lmasa — asosiy tarmoqdan yaratadi."""
+    status, _ = _api("GET", f"/repos/{REPO}/branches/{BRANCH}")
+    if status == 200:
+        return True
+    status, info = _api("GET", f"/repos/{REPO}")
+    base = (info or {}).get("default_branch") or "main"
+    status, ref = _api("GET", f"/repos/{REPO}/git/ref/heads/{base}")
+    sha = (ref or {}).get("object", {}).get("sha")
+    if not sha:
+        log.warning("GitHub: asosiy tarmoq sha topilmadi")
+        return False
+    status, _ = _api("POST", f"/repos/{REPO}/git/refs",
+                     {"ref": f"refs/heads/{BRANCH}", "sha": sha})
+    if status in (200, 201):
+        log.info("GitHub: `%s` tarmog'i yaratildi", BRANCH)
+        return True
+    log.warning("GitHub: `%s` tarmog'i yaratilmadi (HTTP %s)", BRANCH, status)
+    return False
+
+
 def pull() -> int:
     """GitHub'dagi oxirgi nusxalarni DATA_DIR'ga yozadi."""
     if not enabled():
@@ -97,6 +119,7 @@ def pull() -> int:
         target = DATA_DIR / name
         target.write_text(raw, encoding="utf-8")
         _last_push[name] = target.stat().st_mtime
+        _found.add(name)
         ok += 1
     if ok:
         log.info("GitHub'dan tiklandi: %s ta fayl", ok)
@@ -115,6 +138,7 @@ def push(name: str) -> bool:
         return False
 
     with STATE_LOCK:
+        _ensure_branch()
         _status, remote = _api("GET", f"/repos/{REPO}/contents/{name}?ref={BRANCH}")
         payload = {
             "message": f"data: {name} yangilandi",
@@ -155,5 +179,12 @@ def bootstrap() -> None:
     if not enabled():
         return
     pull()
+    _ensure_branch()
+    # GitHub'da hali yo'q fayllarni mahalliy nusxadan yuklaymiz
+    for name in FILES:
+        if name in _found:
+            continue
+        if (DATA_DIR / name).exists() and push(name):
+            log.info("GitHub'ga yuklandi: %s", name)
     threading.Thread(target=_watch, name="gh-sync", daemon=True).start()
     log.info("GitHub saqlash yoqildi: %s (%s)", REPO, BRANCH)
