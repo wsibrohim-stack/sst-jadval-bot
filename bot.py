@@ -42,6 +42,7 @@ from telegram.ext import (
 
 from week_image import render_week_image
 import ai
+import cloud_store
 
 # --------------------------------------------------------------------------
 # Sozlamalar
@@ -1700,6 +1701,8 @@ def main() -> int:
     if not token or ":" not in token:
         print("\n❌ BOT_TOKEN topilmadi. .env fayliga BOT_TOKEN=... yozing.\n")
         raise SystemExit(1)
+
+    cloud_store.bootstrap()
 
     schedule = load_schedule()
     total = sum(len(v or []) for v in schedule.get("days", {}).values())
