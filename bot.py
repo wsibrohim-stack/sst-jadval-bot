@@ -1709,6 +1709,11 @@ def main() -> int:
     log.info("Jadval yuklandi: %s ta dars | eslatma %s (%s)",
              total, REMIND_TIME, TZ.key)
 
+    try:  # rasm chizish (shriftlar) ishlayotganini darhol tekshiramiz
+        render_week_image()
+        log.info("Hafta rasmi tayyor: %s", WEEK_IMAGE.name)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("Hafta rasmi chizilmadi: %s", exc)
     app = build_app(token)
     log.info("Bot ishga tushdi.")
     app.run_polling(allowed_updates=Update.ALL_TYPES, drop_pending_updates=True)
