@@ -1717,6 +1717,12 @@ def main() -> int:
     app = build_app(token)
     log.info("Bot ishga tushdi.")
     app.run_polling(allowed_updates=Update.ALL_TYPES, drop_pending_updates=True)
+
+    # Bulutda (PORT bor) poll to'xtab qolsa — qayta ishga tushirish uchun xato qaytaramiz.
+    # Sabab: deploy paytida eski nusxa hali poll qilayotgan bo'ladi (Conflict).
+    if os.getenv("PORT"):
+        log.warning("Polling to'xtadi — qayta urinamiz.")
+        return 1
     return 0
 
 
