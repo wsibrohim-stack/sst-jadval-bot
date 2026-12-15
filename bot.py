@@ -50,15 +50,15 @@ import cloud_store
 BASE_DIR = Path(__file__).resolve().parent
 
 from paths import (DATA_DIR, INCOMING_DIR, LOG_FILE, REMINDERS_FILE,
-                   SCHEDULE_FILE, STATE_FILE, WEEK_IMAGE)
+                   SCHEDULE_FILE, STATE_FILE, WEEK_IMAGE, read_env)
 
 LAST_MTIME: float | None = None
 
-TZ = ZoneInfo(os.getenv("BOT_TZ", "Asia/Tashkent"))
-REMIND_TIME = os.getenv("REMIND_TIME", "20:00")
+TZ = ZoneInfo(read_env("BOT_TZ", "Asia/Tashkent"))
+REMIND_TIME = read_env("REMIND_TIME", "22:30")
 # Uyqu rejimi (Render bepul soatlarni tejash): bu vaqtlarda bot uxlaydi.
-NIGHT_FROM = os.getenv("NIGHT_FROM", "23:00")
-MORNING_FROM = os.getenv("MORNING_FROM", "06:00")
+NIGHT_FROM = read_env("NIGHT_FROM", "23:00")
+MORNING_FROM = read_env("MORNING_FROM", "06:00")
 MAX_LEN = 3800
 
 DAYS = ["dushanba", "seshanba", "chorshanba", "payshanba", "juma", "shanba", "yakshanba"]
