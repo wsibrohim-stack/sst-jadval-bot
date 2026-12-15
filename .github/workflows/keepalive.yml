@@ -1,8 +1,11 @@
 name: keepalive
 
+# Render bepul tarifi: 750 soat/oy. Uyqu rejimi bilan tejaymiz.
+# Toshkent = UTC+5.  Uyqu: 23:00-06:00 (Toshkent) = 18:00-01:00 (UTC).
+# Shuning uchun ping faqat 01:00-17:59 UTC oralig'ida ishlaydi (≈ 06:00-23:00).
 on:
   schedule:
-    - cron: "*/5 * * * *"
+    - cron: "*/5 1-17 * * *"
   workflow_dispatch:
 
 jobs:

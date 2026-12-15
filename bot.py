@@ -56,6 +56,9 @@ LAST_MTIME: float | None = None
 
 TZ = ZoneInfo(os.getenv("BOT_TZ", "Asia/Tashkent"))
 REMIND_TIME = os.getenv("REMIND_TIME", "20:00")
+# Uyqu rejimi (Render bepul soatlarni tejash): bu vaqtlarda bot uxlaydi.
+NIGHT_FROM = os.getenv("NIGHT_FROM", "23:00")
+MORNING_FROM = os.getenv("MORNING_FROM", "06:00")
 MAX_LEN = 3800
 
 DAYS = ["dushanba", "seshanba", "chorshanba", "payshanba", "juma", "shanba", "yakshanba"]
@@ -417,7 +420,9 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
              "3 mahal eslatma olasiz "
              f"(<code>{', '.join(REMIND_TIMES)}</code>).\n\n"
              "🧠 <b>Intellekt</b> — istalgan savolingizga AI javob beradi.\n\n"
-             f"⏰ Har kuni <b>{REMIND_TIME}</b> da ertangi jadval eslatiladi.")
+             f"⏰ Har kuni <b>{REMIND_TIME}</b> da ertangi jadval eslatiladi.\n"
+             f"🌙 <b>{NIGHT_FROM}–{MORNING_FROM}</b> — bot uxlaydi "
+             "(tunda yozgan xabaringizga ertalab javob beriladi).")
 
     await send_rich(update.message, text, kb_main())
 
@@ -999,7 +1004,10 @@ async def daily_job(context: ContextTypes.DEFAULT_TYPE):
         return
 
     tomorrow = now.date() + timedelta(days=1)
-    text = "🔔 <b>Ertangi dars jadvali</b>\n\n" + render_day(tomorrow.weekday(), tomorrow)
+    text = ("🌙 <b>Ertangi dars jadvali</b>\n"
+            f"<i>Bot {NIGHT_FROM}–{MORNING_FROM} oralig'ida uxlaydi "
+            "(server tejash rejimi).</i>\n\n"
+            + render_day(tomorrow.weekday(), tomorrow))
 
     chunks = _split(text)
     for i, chunk in enumerate(chunks):
@@ -1716,7 +1724,9 @@ def main() -> int:
         log.warning("Hafta rasmi chizilmadi: %s", exc)
     app = build_app(token)
     log.info("Bot ishga tushdi.")
-    app.run_polling(allowed_updates=Update.ALL_TYPES, drop_pending_updates=True)
+    # drop_pending_updates=False -> tunda (uyqu rejimida) kelgan xabarlar
+    # ertalab bot uyg'onganda javob oladi.
+    app.run_polling(allowed_updates=Update.ALL_TYPES, drop_pending_updates=False)
 
     # Bulutda (PORT bor) poll to'xtab qolsa — qayta ishga tushirish uchun xato qaytaramiz.
     # Sabab: deploy paytida eski nusxa hali poll qilayotgan bo'ladi (Conflict).
