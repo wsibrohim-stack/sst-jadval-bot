@@ -15,6 +15,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 from paths import SCHEDULE_FILE, WEEK_IMAGE as CACHE_FILE
+from holidays import week_list, short as holiday_short
 
 FONT_DIR = Path(r"C:\Windows\Fonts")
 LINUX_FONTS = Path("/usr/share/fonts/truetype/dejavu")
@@ -182,6 +183,7 @@ def render_week_image(schedule: dict | None = None,
     days_data = schedule.get("days", {})
     today = datetime.now().date()
     monday = today - timedelta(days=today.weekday())
+    hol = week_list(monday, 7)
 
     f_title = _font(54, "bold")
     f_hero_sub = _font(21, "regular")
@@ -196,6 +198,7 @@ def render_week_image(schedule: dict | None = None,
     f_rest = _font(19, "regular")
     f_foot = _font(15, "regular")
     f_foot_b = _font(15, "semibold")
+    f_hol = _font(18, "semibold")
 
     # ---- kunlar guruhlari (ketma-ket dam olish kunlari birlashadi) ----
     groups: list[tuple[list[int], list[dict]]] = []
@@ -232,7 +235,8 @@ def render_week_image(schedule: dict | None = None,
 
     hero_h = 210
     footer_h = 64
-    total_h = M + hero_h + 28 + body_h + footer_h + M
+    hol_h = (44 + len(hol) * 34 + 18) if hol else 0
+    total_h = M + hero_h + 28 + body_h + hol_h + footer_h + M
 
     canvas = Image.new("RGBA", (W, total_h), BG_BOTTOM + (255,))
     canvas.alpha_composite(
@@ -277,7 +281,10 @@ def render_week_image(schedule: dict | None = None,
     draw.text((hx0 + 42, hy0 + 84), "HAFTA JADVALI", font=f_title,
               fill=(255, 255, 255))
 
-    week_txt = f"{_short_date(monday)} – {_short_date(monday + timedelta(days=5))}  ·  {monday.year}"
+    saturday = monday + timedelta(days=5)
+    years = (f"{monday.year}" if monday.year == saturday.year
+             else f"{monday.year}/{saturday.year}")
+    week_txt = f"{_short_date(monday)} – {_short_date(saturday)}  ·  {years}"
     draw.text((hx0 + 46, hy0 + 162), week_txt, font=f_hero_sub,
               fill=(214, 222, 255))
 
@@ -396,10 +403,50 @@ def render_week_image(schedule: dict | None = None,
 
         y += card_h + gap
 
+    # ---------------- Bayramlar ----------------
+    if hol:
+        card_h = hol_h
+        x0, x1 = M, W - M
+        _card(canvas, (x0, y, x1, y + card_h), radius=24)
+
+        # chap tomondagi accent chiziq
+        draw.rounded_rectangle([x0 + 24, y + 22, x0 + 30, y + card_h - 22],
+                               radius=3, fill=(234, 88, 12, 255))
+        draw.text((x0 + 48, y + 24), "BAYRAM KUNLARI", font=_font(18, "bold"),
+                  fill=(194, 65, 12))
+
+        ry = y + 58
+        for d, h in hol:
+            delta = (d - today).days
+            if delta == 0:
+                tag, tag_fg, tag_bg = "BUGUN", (255, 255, 255), (234, 88, 12)
+            elif delta > 0:
+                tag = f"{delta} kundan keyin"
+                tag_fg, tag_bg = (194, 65, 12), (255, 237, 213)
+            else:
+                tag = f"{-delta} kun oldin"
+                tag_fg, tag_bg = MUTED, (241, 245, 249)
+
+            draw.ellipse([x0 + 50, ry + 7, x0 + 58, ry + 15],
+                         fill=(234, 88, 12, 255))
+
+            label = f"{d.day}-{MONTHS[d.month - 1]} — {h.name}"
+            if h.since:
+                label += f" · {d.year - h.since} yil"
+            max_w = (x1 - 24) - (x0 + 70) - 132
+            label, f_lab = _fit(draw, label, 18, max_w, "semibold")
+            draw.text((x0 + 70, ry), label, font=f_lab, fill=INK)
+
+            _pill(draw, x1 - 24, ry - 2, tag, _font(13, "semibold"),
+                  tag_fg, tag_bg, pad_x=10, height=26)
+            ry += 34
+
+        y += card_h
+
     # ---------------- Footer ----------------
     fy = y + 6
     left_txt = "@sst_jadval_bot"
-    right_txt = "har kuni 20:00 da eslatma"
+    right_txt = "har kuni 22:30 da eslatma"
     lw = draw.textlength(left_txt, font=f_foot_b)
     rw = draw.textlength(right_txt, font=f_foot)
     dot = "  ·  "

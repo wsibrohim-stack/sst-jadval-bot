@@ -43,6 +43,7 @@ from telegram.ext import (
 from week_image import render_week_image
 import ai
 import cloud_store
+import holidays
 
 # --------------------------------------------------------------------------
 # Sozlamalar
@@ -261,13 +262,22 @@ def _lesson_card(index: int, item: dict, now: datetime | None) -> str:
     return "<blockquote>" + "\n".join(lines) + "</blockquote>"
 
 
+def _with_holiday(text: str, target: date | None) -> str:
+    """Matn oxiriga «bayram» blokini qo'shadi (bo'lsa)."""
+    d = target or datetime.now(TZ).date()
+    block = holidays.describe(d, datetime.now(TZ).date())
+    if not block:
+        return text
+    return text + f"\n\n{LINE}\n\n{block}"
+
+
 def render_day(day_index: int, target: date | None = None, title: str | None = None) -> str:
     schedule = load_schedule()
     meta = schedule.get("meta", {})
 
     if day_index == 6:
-        return ("🌿 <b>Yakshanba</b>\n"
-                "<i>Dam olish kuni — dars yo'q.</i>")
+        return _with_holiday("🌿 <b>Yakshanba</b>\n"
+                             "<i>Dam olish kuni — dars yo'q.</i>", target)
 
     items = schedule.get("days", {}).get(DAYS[day_index], []) or []
 
@@ -287,7 +297,7 @@ def render_day(day_index: int, target: date | None = None, title: str | None = N
             head += "</i>"
 
     if not items:
-        return head + f"\n{LINE}\n\n— Bu kunga dars qo'yilmagan."
+        return _with_holiday(head + f"\n{LINE}\n\n— Bu kunga dars qo'yilmagan.", target)
 
     now = datetime.now(TZ)
     use_now = target is not None and target == now.date()
@@ -295,7 +305,7 @@ def render_day(day_index: int, target: date | None = None, title: str | None = N
     cards = [_lesson_card(i, it, now if use_now else None)
              for i, it in enumerate(items, 1)]
 
-    return head + f"\n{LINE}\n\n" + "\n\n".join(cards)
+    return _with_holiday(head + f"\n{LINE}\n\n" + "\n\n".join(cards), target)
 
 
 def render_week() -> str:
