@@ -773,24 +773,41 @@ def _plain_ai(text: str) -> str:
     return text.strip()
 
 
-async def ai_answer(update: Update, context: ContextTypes.DEFAULT_TYPE):
+OPEN_CODE_RE = re.compile(r"^\s*open[\s\-]*code\b[\s,:;\-–—]*", re.IGNORECASE)
+
+
+def opencode_system_prompt() -> str:
+    """«open code» murojaati uchun umumiy yordamchi prompti (jadvalni ham biladi)."""
+    base = ai_system_prompt().replace(
+        "Sen SST-101 guruhi talabasining shaxsiy o'quv yordamchisisan.",
+        "Sen OpenCode — foydalanuvchining shaxsiy AI yordamchisisan. "
+        "Foydalanuvchi sizga «open code» deb murojaat qildi.",
+        1,
+    )
+    return base + "\nHar qanday savolga (dasturlash, texnika, o'qish, hayot) javob bera olasan."
+
+
+async def ai_answer(update: Update, context: ContextTypes.DEFAULT_TYPE,
+                    question: str | None = None, system: str | None = None,
+                    history_key: str = "ai_history"):
     if not ai.enabled():
         await update.message.reply_text(AI_NO_KEY, parse_mode=ParseMode.HTML,
                                         reply_markup=kb_main())
         return
 
-    question = (update.message.text or "").strip()
+    if question is None:
+        question = (update.message.text or "").strip()
     if not question:
         return
 
-    history = list(context.user_data.get("ai_history") or [])
+    history = list(context.user_data.get(history_key) or [])
     try:
         await update.message.chat.send_action("typing")
     except Exception:  # noqa: BLE001
         pass
 
     try:
-        answer = await ai.ask(question, system=ai_system_prompt(), history=history)
+        answer = await ai.ask(question, system=system or ai_system_prompt(), history=history)
     except Exception as exc:  # noqa: BLE001
         log.warning("AI xatosi: %s", exc)
         await update.message.reply_text(
@@ -806,7 +823,7 @@ async def ai_answer(update: Update, context: ContextTypes.DEFAULT_TYPE):
     answer = _plain_ai(answer)
     history += [{"role": "user", "content": question},
                 {"role": "assistant", "content": answer}]
-    context.user_data["ai_history"] = history[-12:]
+    context.user_data[history_key] = history[-12:]
 
     for chunk in _split(answer, 3500):
         await update.message.reply_text(chunk, reply_markup=kb_main(),
@@ -851,6 +868,23 @@ def normalize(text: str) -> str:
 
 async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     raw = update.message.text or ""
+
+    m = OPEN_CODE_RE.match(raw)
+    if m:
+        question = raw[m.end():].strip()
+        if not question:
+            await update.message.reply_text(
+                "🤖 <b>OpenCode rejimi</b>\n"
+                f"{LINE}\n\n"
+                "Savolingizni «open code ...» deb yozing — javob beraman.\n"
+                "<i>Masalan:</i> «open code Python'da fayl qanday o'qiladi?»",
+                parse_mode=ParseMode.HTML, reply_markup=kb_main())
+            return
+        await ai_answer(update, context, question=question,
+                        system=opencode_system_prompt(),
+                        history_key="opencode_history")
+        return
+
     key = normalize(raw)
     route = TEXT_ROUTES.get(key)
 

@@ -137,6 +137,11 @@ Menyudagi **`🧠 Intellekt`** tugmasi (yoki `/ai`) — istalgan savolga AI javo
 - AI **jadvalni biladi**: «ertaga qaysi darslarim bor?» kabi savollarga aniq javob beradi.
 - Suhbat konteksti saqlanadi (oxirgi 12 xabar).
 - AI ulangan bo'lsa, menyu tugmalariga tegishli bo'lmagan har qanday matn ham AI ga ketadi.
+- **«open code ...» rejimi:** xabar boshiga `open code` (yoki `opencode`, `open-code`)
+  yozilsa, AI **OpenCode** nomidan umumiy yordamchi sifatida javob beradi —
+  dasturlash, texnika, o'qish va boshqa har qanday savolga; jadvalni ham biladi.
+  Suhbat tarixi alohida (`opencode_history`) saqlanadi. Faqat `open code` yozilsa —
+  qanday savol yozish kerakligi haqida eslatma chiqadi.
 
 **Ulash** (`.env`) — 3 pog'onali zanjir, birinchisi ishlamasa keyingisiga o'tadi:
 
