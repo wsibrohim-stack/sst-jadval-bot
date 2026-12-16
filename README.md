@@ -93,7 +93,11 @@ Yakshanba tugmasi yo'q.
 
 ## 4.1. 🔔 Eslatmalar (fan + vazifa)
 
-Pastdagi **`🔔 Eslatma`** tugmasi (yoki `/eslatma`) — 3 qadamli so'rov:
+Pastdagi **`🔔 Eslatmalar`** tugmasi (yoki `/eslatmalar`) — eslatmalar
+markazi: **chapda** faol eslatmalar ro'yxati (har biri 🗑 tugmasi bilan
+o'chiriladi), **o'ngda** «➕ Eslatma qo'shish» tugmasi chiqadi. Yangi
+eslatma `/eslatma` buyrug'i yoki shu «➕» tugmasi orqali qo'shiladi —
+3 qadamli so'rov:
 
 1. **Qaysi fan?** — jadvaldagi fanlar tugma bo'lib chiqadi
    (yoki `✍️ Boshqa fan` → nomini yozasiz).
