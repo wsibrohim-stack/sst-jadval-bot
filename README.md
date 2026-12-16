@@ -197,9 +197,22 @@ Bu jadval qaysi haftaga tegishli?
 
 ## 5. Kunlik eslatma mantiqi
 
-- Har kuni **20:00** (Toshkent) — **ertangi** dars jadvali yuboriladi.
-- **Yakshanba 20:00** — butun **yangi hafta** jadvali yuboriladi.
+- Har kuni **22:30** (Toshkent) — **ertangi** dars jadvali yuboriladi
+  (uxlashdan oldin; `REMIND_TIME=22:30`).
+- **Yakshanba 22:30** — butun **yangi hafta** jadvali rasmi ham yuboriladi.
 - Vaqtni o'zgartirish: `.env` da `REMIND_TIME=19:30`.
+
+### 5.1. Bayramlar
+
+- `holidays.py` — O'zbekiston bayramlari (doimiy sanalar + 2026–2028
+  Ramazon/Qurbon hayitlari).
+- Kunlik jadval ostida bayram bloki chiqadi: nomi va **necha yildan beri /
+  necha kun** nishonlanayotgani (masalan, «1992-yildan beri — 34 yil
+  (12 418 kun)»).
+- Hafta rasmining pastida **«BAYRAM KUNLARI»** kartasi: haftadagi barcha
+  bayramlar, sanasi, nomi, `BUGUN` / `N kundan keyin` belgisi.
+- Yangi bayram qo'shish: `holidays.py` dagi `FIXED` yoki `LUNAR` ro'yxatiga
+  bitta qator qo'shish kifoya.
 
 ## 6. Jadvalni yangilash
 
@@ -260,21 +273,20 @@ python announce.py --text "Matn"        :: faqat matn
 - Tarmoq uzilsa yoki xato bo'lsa, bot **o'zini qayta ishga tushiradi**
   (5 → 10 → 20 … 180 soniya kutib).
 - Jadval o'zgarishini kuzatuvchi har **30 soniyada** tekshiradi.
-- **`SST Jadval Bot Watchdog`** vazifasi har **5 daqiqada** botni tekshiradi
-  va o'chgan bo'lsa avtomatik qayta yoqadi.
+- **`SST Jadval Bot Watchdog`** vazifasi o'chirilgan (bulut ishlatilmoqda —
+  ikki nusxa `Conflict` bermasligi uchun).
 
 ## 7. Muhim eslatmalar
 
-- Bot **shu kompyuterda** ishlaydi.
-- Kompyuter **yoniq va siz tizimga kirgan** bo'lsa — bot avtomatik ishlaydi.
-- **Notbuk qopqog'i yopiq bo'lsa ham ishlaydi** (quvvatga ulangan bo'lsa):
-  `standby-timeout-ac=0`, `hibernate-timeout-ac=0`, qopqoq yopilganda
-  «hech narsa qilmaslik» sozlangan.
-- Kompyuter **butunlay o'chirilsa** — hech qanday lokal dastur ishlamaydi.
-  24/7 (o'chirilganda ham) kerak bo'lsa — **bulutga** joylashtirish kerak
-  (`Dockerfile`, `render.yaml`, `railway.json` tayyor).
-- Windowsda avtomatik ishga tushishi: `Win+R` → `shell:startup` →
-  `SST Jadval Bot.lnk`.
+- **Asosiy nusxa — bulutda** (Render). Lokal bot ataylab o'chirilgan.
+- Kompyuter yoqilganda lokal bot **avtomatik ishga tushmaydi** — yorliq
+  `autostart_disabled/` papkasida. Shu tufayli bulutdagi bot bilan
+  `Conflict` bo'lmaydi.
+- Kompyuterdagi **`SST Jadval Ping`** vazifasi har 10 daqiqada Render'ni
+  jimgina uyg'otib turadi (`wscript.exe` → `ping_hidden.vbs`, qora oyna
+  ko'rinmaydi). Vazifa faqat `06:00–23:00` da ishlaydi.
+- **Notbuk o'chsa** ping ham to'xtaydi — uzoq muddatli 24/7 uchun tashqi
+  bepul pinger (`cron-job.org` / `UptimeRobot`) ulanishi kerak.
 
 ## 8. Fayllar
 
@@ -283,6 +295,7 @@ tg_dars_bot/
 ├── bot.py            # bot kodi
 ├── ai.py             # AI provayderlar (Gemini + OpenRouter zaxira)
 ├── week_image.py     # hafta jadvali rasm generatori
+├── holidays.py       # O'zbekiston bayramlari (matn + rasm uchun)
 ├── paths.py          # fayl yo'llari (DATA_DIR — cloud uchun)
 ├── announce.py       # «yangilandi» e'lonini qo'lda yuborish
 ├── schedule.json     # dars jadvali (asosiy ma'lumot)
@@ -298,7 +311,8 @@ tg_dars_bot/
 ├── railway.json      # Railway sozlamasi
 ├── run_bot.bat       # ishga tushirish
 ├── stop_bot.bat      # to'xtatish
-├── watchdog.ps1      # bot o'chsa qayta yoqadi (har 5 daqiqa)
+├── watchdog.ps1      # bot o'chsa qayta yoqadi (hozir o'chirilgan)
+├── ping_hidden.vbs   # Render'ga jimgina ping (qora oynasiz)
 └── start_hidden.vbs  # konsolsiz ishga tushirish
 ```
 
@@ -320,7 +334,10 @@ Bot **Render.com**'da ishlaydi — notbuk o'chirilgan bo'lsa ham ishlayveradi:
   o'zgarganda 20 soniyada qayta yoziladi (`GITHUB_TOKEN`, `GITHUB_REPO`,
   `GITHUB_DATA_BRANCH`).
 - **Bepul tarif** 15 daqiqa harakatsizlikdan keyin servisni uxlatadi, shuning
-  uchun `.github/workflows/keepalive.yml` har **5 daqiqada** ping qiladi.
+  uchun tashqi ping kerak. Hozir: Windows'dagi `SST Jadval Ping` vazifasi
+  (har 10 daqiqa, `ping_hidden.vbs` — oynasiz) + `.github/workflows/keepalive.yml`.
+  GitHub cron bepul tarifda kechikadi (amalda ~90 daqiqada bir marta), shu
+  sabab u yagona himoya emas.
 - **Uyqu rejimi (soat tejash):** `23:00–06:00` (Toshkent) bot uxlaydi —
   keepalive faqat `01:00–17:59 UTC` da ishlaydi. Shu tufayli oyiga
   ~**527 soat** sarflanadi (750 soatdan), zaxira katta.

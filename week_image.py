@@ -14,7 +14,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-from paths import SCHEDULE_FILE, WEEK_IMAGE as CACHE_FILE
+from paths import SCHEDULE_FILE, WEEK_IMAGE as CACHE_FILE, read_env
 from holidays import week_list, short as holiday_short
 
 FONT_DIR = Path(r"C:\Windows\Fonts")
@@ -446,7 +446,7 @@ def render_week_image(schedule: dict | None = None,
     # ---------------- Footer ----------------
     fy = y + 6
     left_txt = "@sst_jadval_bot"
-    right_txt = "har kuni 22:30 da eslatma"
+    right_txt = f"har kuni {read_env('REMIND_TIME', '22:30')} da eslatma"
     lw = draw.textlength(left_txt, font=f_foot_b)
     rw = draw.textlength(right_txt, font=f_foot)
     dot = "  ·  "
