@@ -94,6 +94,22 @@ def short(d: date) -> str:
     return f"{d.day}-{MONTHS_UZ[d.month - 1][:3]} — {h.name}{tail}"
 
 
+def plain(d: date) -> str:
+    """AI va oddiy matn uchun: 'Konstitutsiya kuni — 1992-yildan beri, 34 yil (12 418 kun)'."""
+    h = find(d)
+    if h is None:
+        return ""
+    if h.since:
+        years = d.year - h.since
+        days = (d - date(h.since, h.month, h.day)).days
+        days_txt = f"{days:,}".replace(",", " ")
+        return (f"{h.name} — {h.since}-yildan beri, {years} yil "
+                f"({days_txt} kun)")
+    if h.year:
+        return f"{h.name} — hijriy taqvim bo'yicha"
+    return h.name
+
+
 def week_list(start: date, days: int = 7) -> list[tuple[date, Holiday]]:
     out = []
     for i in range(days):

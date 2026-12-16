@@ -722,6 +722,9 @@ def ai_system_prompt() -> str:
         "``` kod bloki) ishlatma. Ro'yxat uchun «- » yoki raqamlardan foydalan.",
         f"Bugun: {today.isoformat()}, {DAYS[today.weekday()]}.",
     ]
+    hol = holidays.plain(today)
+    if hol:
+        lines.append(f"Bugungi bayram: {hol}.")
     if meta.get("group"):
         lines.append(f"Guruh: {meta['group']}.")
     if meta.get("institution"):
