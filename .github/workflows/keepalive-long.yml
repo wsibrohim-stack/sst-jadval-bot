@@ -1,26 +1,27 @@
 name: keepalive-long
 
 # Render bepul servisi 15 daqiqa kiruvchi trafik bo'lmasa uxlaydi.
-# GitHub'ning oddiy cron'i bepul tarifda kechikadi (~90 daqiqa), shuning uchun
-# bu workflow kuniga 5 marta ishga tushib, har safar ~3 soat 45 daqiqa davomida
-# o'zi 4 daqiqada bir marta ping qilib turadi (bitta job — 1 ta cron).
+# GitHub'ning oddiy cron'i bepul tarifda kechikadi (kuzatuvda ~40-50 daqiqa).
+# Shu sababli bu workflow har 2 soatda ishga tushadi va har safar ~2 soat 15
+# daqiqa davomida o'zi 4 daqiqada bir marta ping qilib turadi — kechikishlarga
+# qaramay uzluksiz qoplama beradi.
 # Toshkent = UTC+5. Uyqu: 23:00-06:00 (Toshkent) = 18:00-01:00 (UTC).
-# Shuning uchun ping 18:00 UTC (23:00 Toshkent) da to'xtaydi.
+# Ping 18:00 UTC (23:00 Toshkent) da to'xtaydi.
 on:
   schedule:
-    - cron: "0 1,5,9,13,17 * * *"
+    - cron: "0 1,3,5,7,9,11,13,15,17 * * *"
   workflow_dispatch:
 
 jobs:
   ping:
     runs-on: ubuntu-latest
-    timeout-minutes: 245
+    timeout-minutes: 150
     steps:
       - name: Render servisni 23:00 gacha uyg'oq ushlash
         run: |
           set -u
           now=$(date +%s)
-          end=$(( now + 13500 ))                # 3 soat 45 daqiqa
+          end=$(( now + 8100 ))                 # 2 soat 15 daqiqa
           stop=$(date -u -d "$(date -u +%F) 18:00" +%s)   # 23:00 Toshkent
           if [ "$stop" -lt "$end" ]; then end=$stop; fi
           if [ "$end" -le "$now" ]; then echo "Uyqu vaqti — ping qilinmaydi"; exit 0; fi
