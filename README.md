@@ -334,10 +334,13 @@ Bot **Render.com**'da ishlaydi — notbuk o'chirilgan bo'lsa ham ishlayveradi:
   o'zgarganda 20 soniyada qayta yoziladi (`GITHUB_TOKEN`, `GITHUB_REPO`,
   `GITHUB_DATA_BRANCH`).
 - **Bepul tarif** 15 daqiqa harakatsizlikdan keyin servisni uxlatadi, shuning
-  uchun tashqi ping kerak. Hozir: Windows'dagi `SST Jadval Ping` vazifasi
-  (har 10 daqiqa, `ping_hidden.vbs` — oynasiz) + `.github/workflows/keepalive.yml`.
-  GitHub cron bepul tarifda kechikadi (amalda ~90 daqiqada bir marta), shu
-  sabab u yagona himoya emas.
+  uchun tashqi ping kerak. Asosiy: **cron-job.org** — `SST Jadval Bot — uyg'oq
+  ushlash` (jobId `9092633`), har 5 daqiqada, `06:00–22:55` Toshkent
+  (`Asia/Tashkent`), URL `https://sst-jadval-bot.onrender.com/`.
+  Zaxira: GitHub `keepalive-long.yml` (har 2 soatda trigger, 2 soat 15 daqiqa
+  ping) va Windows'dagi `SST Jadval Ping` (har 10 daqiqa, `ping_hidden.vbs` —
+  oynasiz). GitHub cron bepul tarifda kechikadi (~40–50 daqiqa), shu sabab
+  u yagona himoya emas.
 - **Uyqu rejimi (soat tejash):** `23:00–06:00` (Toshkent) bot uxlaydi —
   keepalive faqat `01:00–17:59 UTC` da ishlaydi. Shu tufayli oyiga
   ~**527 soat** sarflanadi (750 soatdan), zaxira katta.
