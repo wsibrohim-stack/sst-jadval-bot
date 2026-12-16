@@ -102,13 +102,22 @@ Pastdagi **`🔔 Eslatma`** tugmasi (yoki `/eslatma`) — 3 qadamli so'rov:
 3. **Qaysi kunga?** — `📅 Ertaga` / `📅 Bugun` / `🗓 Boshqa sana`
    (`15.12` yoki `2026-12-15` ko'rinishida).
 
-So'ng eslatma **3 mahal** yuboriladi — muddatdan **bir kun oldin**:
+So'ng eslatma **4 mahal** yuboriladi — muddatdan **bir kun oldin** va
+**topshirish kuni ertalab**:
 
 | Vaqt | Xabar |
 |------|-------|
-| **09:00** | 🔔 Eslatma 1/3 |
-| **15:00** | 🔔 Eslatma 2/3 |
-| **20:00** | 🔔 Eslatma 3/3 |
+| Oldingi kun **09:00** | 🔔 Eslatma 1/4 |
+| Oldingi kun **15:00** | 🔔 Eslatma 2/4 |
+| Oldingi kun **20:00** | 🔔 Eslatma 3/4 |
+| Topshirish kuni **07:30** | 🔔 Eslatma 4/4 (yakuniy) |
+
+- Eslatma **kech qo'shilsa** (oldingi kun 20:00 dan keyin yoki topshirish
+  kuni 07:30 dan keyin): o'tib ketgan vaqtlar o'tkazib yuboriladi, kelgusi
+  vaqtlar saqlanadi. Agar boshqa vaqt qolmagan bo'lsa — **darhol bitta**
+  eslatma yuboriladi (`⏰ Eslatma`).
+- Qo'shilgan eslatma muddati o'tmaguncha **faol eslatmalar** ro'yxatida
+  turadi (muddat kuni oxirigacha ko'rinadi), so'ng avtomatik yopiladi.
 
 **Misol:** bugun dushanba, ertaga matematikadan mustaqil ish topshirish kerak.
 `🔔 Eslatma` → `Amaliy matematika 1 (M)` → `Mustaqil ish` → `📅 Ertaga`.
@@ -125,7 +134,8 @@ Natija: bugun **09:00, 15:00, 20:00** da uch marta eslatma keladi:
 ```
 
 - Kech qo'shsangiz (masalan 17:00 da) — o'tib ketgan vaqtlar o'rniga
-  **darhol bitta** eslatma yuboriladi, qolganlari jadval bo'yicha.
+  keyingi rejalashtirilgan eslatmalar, agar boshqa vaqt qolmagan bo'lsa
+  darhol bitta eslatma yuboriladi.
 - Eslatmalar `reminders.json` da saqlanadi — bot qayta ishga tushsa ham yo'qolmaydi.
 - Ro'yxat va o'chirish: `/eslatmalar` (har biriga 🗑 tugmasi).
 

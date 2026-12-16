@@ -427,8 +427,9 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
              "Pastdagi <b>📅 Dars jadvali</b> tugmasini bosing —\n"
              "hafta kunlari chiqadi.\n\n"
              "🔔 <b>Eslatma</b> tugmasi — fan va vazifani tanlab,\n"
-             "3 mahal eslatma olasiz "
-             f"(<code>{', '.join(REMIND_TIMES)}</code>).\n\n"
+             "oldingi kuni 3 mahal va topshirish kuni ertalab eslatma olasiz "
+             f"(<code>{', '.join(REMIND_TIMES)}</code>; "
+             f"topshirish kuni <code>{DUE_REMIND_TIME}</code>).\n\n"
              "🧠 <b>Intellekt</b> — istalgan savolingizga AI javob beradi.\n\n"
              f"⏰ Har kuni <b>{REMIND_TIME}</b> da ertangi jadval eslatiladi.\n"
              f"🌙 <b>{NIGHT_FROM}–{MORNING_FROM}</b> — bot uxlaydi "
@@ -1068,6 +1069,8 @@ async def daily_job(context: ContextTypes.DEFAULT_TYPE):
 # ESLATMALAR — fan + vazifa, kuniga 3 mahal
 # --------------------------------------------------------------------------
 REMIND_TIMES = ["09:00", "15:00", "20:00"]
+DUE_REMIND_TIME = "07:30"   # topshirish kuni ertalabgi yakuniy eslatma
+SLOT_COUNT = len(REMIND_TIMES) + 1
 # Kompyuter uyquda/o'chiq bo'lib qolsa ham, uyg'ongach (3 soat ichida)
 # o'tkazib yuborilgan vazifa bajariladi.
 JOB_KWARGS = {"misfire_grace_time": 3 * 3600, "coalesce": True}
@@ -1122,12 +1125,14 @@ def lesson_of(subject: str, d: date) -> dict | None:
 
 
 def reminder_slots(due: date) -> list[datetime]:
-    """Due kunidan bir kun oldin: 09:00, 15:00, 20:00."""
+    """Oldingi kun: 09:00, 15:00, 20:00; topshirish kuni: 07:30."""
     base = due - timedelta(days=1)
     out = []
     for hhmm in REMIND_TIMES:
         h, m = _hm(hhmm)
         out.append(datetime(base.year, base.month, base.day, h, m, tzinfo=TZ))
+    h, m = _hm(DUE_REMIND_TIME)
+    out.append(datetime(due.year, due.month, due.day, h, m, tzinfo=TZ))
     return out
 
 
@@ -1142,11 +1147,15 @@ def _day_label(d: date) -> str:
     return fmt_date(d)
 
 
-def reminder_text(rem: dict, index: int) -> str:
+def reminder_text(rem: dict, index: int, immediate: bool = False) -> str:
     due = date.fromisoformat(rem["due"])
     lesson = rem.get("lesson") or lesson_of(rem["subject"], due)
 
-    lines = [f"🔔 <b>Eslatma {index}/{len(REMIND_TIMES)}</b>", ""]
+    if immediate:
+        header = "⏰ <b>Eslatma</b>"
+    else:
+        header = f"🔔 <b>Eslatma {index}/{len(reminder_slots(due))}</b>"
+    lines = [header, ""]
     lines.append(f"📚 <b>{e(rem['subject'])}</b>")
     lines.append(f"📝 {e(rem['task'])}")
 
@@ -1200,7 +1209,7 @@ async def fire_reminder(context: ContextTypes.DEFAULT_TYPE):
         rem["done"] = True
         rem["done_at"] = now.isoformat(timespec="seconds")
     save_reminders(items)
-    log.info("Eslatma %s/%s yuborildi: %s", idx + 1, len(REMIND_TIMES), rem["subject"])
+    log.info("Eslatma %s/%s yuborildi: %s", idx + 1, len(slots), rem["subject"])
 
 
 def schedule_reminder(queue, rem: dict) -> int:
@@ -1239,9 +1248,10 @@ def restore_reminders(app: Application) -> None:
             changed = True
             continue
 
-        slots = reminder_slots(due)
-        if all(s <= now for s in slots):
+        # Faol ro'yxatda muddat o'tgachgina "done" bo'ladi.
+        if due < now.date():
             rem["done"] = True
+            rem["done_at"] = now.isoformat(timespec="seconds")
             changed = True
             continue
         total += schedule_reminder(app.job_queue, rem)
@@ -1335,7 +1345,8 @@ def _when_text(context) -> str:
             f"📚 Fan: <b>{e(subject)}</b>\n"
             f"📝 Vazifa: <b>{e(task)}</b>\n\n"
             "<b>3/3.</b> Qaysi kunga?\n"
-            f"<i>Eslatmalar oldingi kuni {', '.join(REMIND_TIMES)} da yuboriladi.</i>")
+            f"<i>Eslatmalar oldingi kuni {', '.join(REMIND_TIMES)} da va "
+            f"topshirish kuni {DUE_REMIND_TIME} da yuboriladi.</i>")
 
 
 # ---- 1-qadam: fan --------------------------------------------------------
@@ -1527,29 +1538,32 @@ async def _create_reminder(message, context, due: date):
     now = datetime.now(TZ)
     slots = reminder_slots(due)
     passed = [i for i, w in enumerate(slots) if w <= now]
+    future = [i for i, w in enumerate(slots) if w > now]
 
-    # O'tib ketgan vaqtlar o'rniga bittasini darhol yuboramiz
-    immediate = passed[0] if passed else None
-    if immediate is not None:
-        rem["sent"] = list(passed)
+    # O'tib ketgan vaqtlar qayta yuborilmaydi (kechikkan deb takrorlanmasin).
+    if passed:
+        rem["sent"] = sorted(set(rem.get("sent") or []) | set(passed))
+
+    # Kelgusi eslatma qolmagan bo'lsa (masalan, bugunga yoki 07:30 dan keyin
+    # qo'shilgan bo'lsa) — hozir darhol bittasini yuboramiz. Muddat kelguncha
+    # eslatma faol ro'yxatda turadi.
+    immediate = 0 if not future else None
 
     placed = schedule_reminder(context.job_queue, rem)
     if not placed and immediate is None:
         immediate = 0
-        rem["sent"] = [0]
-    if placed == 0:
-        rem["done"] = True
+        rem["sent"] = sorted(set(rem.get("sent") or []) | set(passed))
     save_reminders(items)
 
     if immediate is not None:
-        await message.reply_text(reminder_text(rem, immediate + 1),
-                                 parse_mode=ParseMode.HTML,
-                                 reply_markup=kb_main())
+        await message.reply_text(
+            reminder_text(rem, immediate + 1, immediate=True),
+            parse_mode=ParseMode.HTML, reply_markup=kb_main())
 
     slot_lines = []
     for idx, when in enumerate(slots):
-        if idx in (rem.get("sent") or []):
-            slot_lines.append(f"  ✅ <code>{when:%H:%M}</code>  <i>{when:%d-%m} · yuborildi</i>")
+        if immediate is not None and idx == immediate:
+            slot_lines.append(f"  ✅ <code>{when:%H:%M}</code>  <i>{when:%d-%m} · hozir yuborildi</i>")
         elif when <= now:
             slot_lines.append(f"  ⏭ <code>{when:%H:%M}</code>  <i>{when:%d-%m} · o'tdi</i>")
         else:
@@ -1586,7 +1600,24 @@ async def remind_cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def cmd_reminders(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chat_id = update.effective_chat.id
     today = datetime.now(TZ).date()
-    items = [r for r in load_reminders()
+    all_items = load_reminders()
+    changed = False
+    for r in all_items:
+        if r.get("done"):
+            continue
+        try:
+            due = date.fromisoformat(r["due"])
+        except Exception:
+            r["done"] = True
+            changed = True
+            continue
+        if due < today:
+            r["done"] = True
+            r["done_at"] = datetime.now(TZ).isoformat(timespec="seconds")
+            changed = True
+    if changed:
+        save_reminders(all_items)
+    items = [r for r in all_items
              if not r.get("done") and r.get("chat_id") == chat_id]
 
     if not items:
@@ -1626,7 +1657,7 @@ async def on_rem_delete(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     items = [r for r in items if r.get("id") != rem_id]
     save_reminders(items)
-    for idx in range(len(REMIND_TIMES)):
+    for idx in range(SLOT_COUNT):
         for job in context.job_queue.get_jobs_by_name(f"rem:{rem_id}:{idx}"):
             job.schedule_removal()
 
