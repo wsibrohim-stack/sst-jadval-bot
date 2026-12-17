@@ -1,0 +1,20 @@
+{
+  "items": [
+    {
+      "id": "261217063211-d52a",
+      "chat_id": 8455912436,
+      "subject": "Falsafa (S)",
+      "task": "Tekshiruv",
+      "due": "2026-12-18",
+      "created": "2026-12-17T06:32:11+05:00",
+      "sent": [],
+      "done": false,
+      "lesson": {
+        "start": "13:00",
+        "end": "14:20",
+        "room": "II/205",
+        "teacher": "Ismayilov A."
+      }
+    }
+  ]
+}
