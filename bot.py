@@ -118,28 +118,44 @@ def save_state(state: dict) -> None:
 # --------------------------------------------------------------------------
 # Foydalanuvchilar
 # --------------------------------------------------------------------------
+def env_owner_id() -> int | None:
+    raw = read_env("OWNER_CHAT_ID")
+    return int(raw) if raw.isdigit() else None
+
+
+def owner_id() -> int | None:
+    return env_owner_id() or load_state().get("owner_id")
+
+
 def register_user(chat_id: int, name: str = "") -> None:
     state = load_state()
     users = state.setdefault("users", [])
-    if chat_id in users:
-        return
-    users.append(chat_id)
-    state.setdefault("names", {})[str(chat_id)] = name
-    if "owner_id" not in state:
+    changed = False
+    if chat_id not in users:
+        users.append(chat_id)
+        state.setdefault("names", {})[str(chat_id)] = name
+        changed = True
+        log.info("Yangi foydalanuvchi: %s (%s)", chat_id, name)
+    env_owner = env_owner_id()
+    if env_owner and state.get("owner_id") != env_owner:
+        state["owner_id"] = env_owner
+        changed = True
+    elif "owner_id" not in state:
         state["owner_id"] = chat_id
         state["owner_name"] = name
-    save_state(state)
-    log.info("Yangi foydalanuvchi: %s (%s)", chat_id, name)
+        changed = True
+    if changed:
+        save_state(state)
 
 
 def is_owner(update: Update) -> bool:
-    return update.effective_chat.id == load_state().get("owner_id")
+    return update.effective_chat.id == owner_id()
 
 
 def all_users() -> list[int]:
     state = load_state()
     users = list(state.get("users") or [])
-    owner = state.get("owner_id")
+    owner = env_owner_id() or state.get("owner_id")
     if owner and owner not in users:
         users.append(owner)
     return users
@@ -173,8 +189,7 @@ def kb_main() -> ReplyKeyboardMarkup:
     return ReplyKeyboardMarkup(
         [
             [KeyboardButton("📅 Dars jadvali"), KeyboardButton("🔔 Eslatmalar")],
-            [KeyboardButton("⏰ Hozirgi dars"), KeyboardButton("🗓 Butun hafta")],
-            [KeyboardButton("🧠 Intellekt")],
+            [KeyboardButton("⏰ Hozirgi dars"), KeyboardButton("🧠 Intellekt")],
         ],
         resize_keyboard=True,
         is_persistent=True,
@@ -189,8 +204,8 @@ def kb_days() -> ReplyKeyboardMarkup:
             [KeyboardButton("Dushanba"), KeyboardButton("Seshanba")],
             [KeyboardButton("Chorshanba"), KeyboardButton("Payshanba")],
             [KeyboardButton("Juma"), KeyboardButton("Shanba")],
-            [KeyboardButton("🗓 Butun hafta")],
             [KeyboardButton("🖼 Jadval rasmi")],
+            [KeyboardButton("⬅️ Bosh menyu")],
         ],
         resize_keyboard=True,
         is_persistent=True,
@@ -209,7 +224,7 @@ def kb_inline_days() -> InlineKeyboardMarkup:
          InlineKeyboardButton("Shanba", callback_data="d:5")],
         [InlineKeyboardButton("📅 Bugun", callback_data="t:0"),
          InlineKeyboardButton("➡️ Ertaga", callback_data="t:1")],
-        [InlineKeyboardButton("🗓 Butun hafta", callback_data="w:all")],
+        [InlineKeyboardButton("⬅️ Bosh menyu", callback_data="menu")],
     ])
 
 
@@ -410,11 +425,13 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chat = update.effective_chat
 
     state = load_state()
-    if "owner_id" not in state:
-        state["owner_id"] = chat.id
-        state["owner_name"] = user.full_name if user else ""
+    env_owner = env_owner_id()
+    if "owner_id" not in state or (env_owner and state.get("owner_id") != env_owner):
+        state["owner_id"] = env_owner or chat.id
+        if state["owner_id"] == chat.id:
+            state["owner_name"] = user.full_name if user else ""
         save_state(state)
-        log.info("Owner qayd etildi: %s (%s)", chat.id, user.full_name if user else "?")
+        log.info("Owner qayd etildi: %s", state["owner_id"])
 
     meta = load_schedule().get("meta", {})
     text = (f"👋 <b>Salom, {e(user.first_name if user else 'do‘stim')}!</b>\n\n"
@@ -843,6 +860,8 @@ TEXT_ROUTES: dict[str, object] = {
     "hozirgi dars": "hozir",
     "hozir": "hozir",
     "orqaga": "back",
+    "bosh menyu": "menu",
+    "asosiy menyu": "menu",
     "jadval rasmi": "rasm",
     "rasm": "rasm",
     "eslatmalar": "reminders",
@@ -943,7 +962,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     # --- jadval yangilanishini tasdiqlash ---
     if data in {"up:yes", "up:no", "up:past"} or data.startswith("up:week:"):
-        if update.effective_chat.id != load_state().get("owner_id"):
+        if update.effective_chat.id != owner_id():
             await query.answer("⛔ Faqat bot egasi.", show_alert=True)
             return
         await query.answer()
@@ -1008,6 +1027,18 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     await query.answer()
 
+    if data == "menu":
+        try:
+            await query.edit_message_reply_markup(reply_markup=None)
+        except Exception:  # noqa: BLE001
+            pass
+        chat_id = query.message.chat_id if query.message else update.effective_chat.id
+        await context.bot.send_message(
+            chat_id,
+            "📋 <b>Asosiy menyu</b>\nPastdagi tugmalardan foydalaning.",
+            parse_mode=ParseMode.HTML, reply_markup=kb_main())
+        return
+
     if data.startswith("d:"):
         idx = int(data.split(":")[1])
         today = datetime.now(TZ).date()
@@ -1036,8 +1067,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
 # Kunlik eslatma
 # --------------------------------------------------------------------------
 async def daily_job(context: ContextTypes.DEFAULT_TYPE):
-    state = load_state()
-    owner = state.get("owner_id")
+    owner = owner_id()
     if not owner:
         log.warning("Eslatma yuborilmadi: owner_id yo'q (avval /start bosing).")
         return
@@ -1635,13 +1665,14 @@ def _reminders_view(chat_id: int) -> tuple[str, InlineKeyboardMarkup]:
     items = _active_reminders(chat_id)
     today = datetime.now(TZ).date()
     add_btn = InlineKeyboardButton("➕ Eslatma qo'shish", callback_data="rem:add")
+    back_btn = InlineKeyboardButton("⬅️ Bosh menyu", callback_data="menu")
 
     if not items:
         text = (f"🔔 <b>Eslatmalar</b>\n{LINE}\n\n"
                 "📭 <b>Hozircha faol eslatma yo'q.</b>\n\n"
-                "Yangi eslatma qo'shish uchun o'ngdagi "
+                "Yangi eslatma qo'shish uchun "
                 "<b>➕ Eslatma qo'shish</b> tugmasini bosing.")
-        return text, InlineKeyboardMarkup([[add_btn]])
+        return text, InlineKeyboardMarkup([[add_btn], [back_btn]])
 
     lines = [f"🔔 <b>Faol eslatmalar: {len(items)} ta</b>", LINE, ""]
     kb_rows = []
@@ -1657,6 +1688,7 @@ def _reminders_view(chat_id: int) -> tuple[str, InlineKeyboardMarkup]:
         # O'ng ustun: birinchi qatorda «➕ Eslatma qo'shish» turadi.
         kb_rows.append([left_btn, add_btn] if n == 1 else [left_btn])
 
+    kb_rows.append([back_btn])
     lines.append("<i>Chapdagi 🗑 — eslatmani o'chirish.</i>")
     return "\n".join(lines), InlineKeyboardMarkup(kb_rows)
 

@@ -72,8 +72,8 @@ Birinchi marta Telegramda botga **/start** yuboring — shunda bot egasini
 
 Asosiy menyu:
 ```
-[ 📅 Dars jadvali ]  [ 🔔 Eslatma ]
-[ ⏰ Hozirgi dars ]  [ 🗓 Butun hafta ]
+[ 📅 Dars jadvali ]  [ 🔔 Eslatmalar ]
+[ ⏰ Hozirgi dars ]  [ 🧠 Intellekt ]
 ```
 
 `📅 Dars jadvali` bosilganda kunlar menyusi chiqadi:
@@ -82,12 +82,15 @@ Asosiy menyu:
 [ Dushanba ]      [ Seshanba ]
 [ Chorshanba ]    [ Payshanba ]
 [ Juma ]          [ Shanba ]
-[ 🗓 Butun hafta ]
 [ 🖼 Jadval rasmi ]
+[ ⬅️ Bosh menyu ]
 ```
 
 `🖼 Jadval rasmi` — haftalik jadvalni **chiroyli PNG rasm** ko'rinishida yuboradi
-(saqlash va ulashish uchun qulay).
+(saqlash va ulashish uchun qulay). Hafta jadvalini `/hafta` yoki `/rasm`
+buyrug'i bilan ham olish mumkin (alohida «Butun hafta» tugmasi olib tashlandi).
+`⬅️ Bosh menyu` tugmasi kunlar menyusidan hamda eslatmalar markazidan asosiy
+menyuga qaytaradi.
 
 Yakshanba tugmasi yo'q.
 
@@ -346,12 +349,17 @@ Bot **Render.com**'da ishlaydi — notbuk o'chirilgan bo'lsa ham ishlayveradi:
 | Servis | https://sst-jadval-bot.onrender.com |
 | Kod (GitHub) | https://github.com/917uzz/sst-jadval-bot |
 | Boshqaruv paneli | https://dashboard.render.com/web/srv-dcg9t1mc6qcc73e6lfv0 |
-| Ma'lumotlar | GitHub'dagi `data` tarmog'i (`cloud_store.py`) |
+| Ma'lumotlar | Telegram pinli zaxira (`sst_backup.json`) + GitHub `data` tarmog'i (zaxira nusxa) |
 
 - Har `main`ga push → Render avtomatik qayta deploy qiladi.
-- `schedule.json`, `reminders.json`, `state.json` startda GitHub'dan tiklanadi,
-  o'zgarganda 20 soniyada qayta yoziladi (`GITHUB_TOKEN`, `GITHUB_REPO`,
-  `GITHUB_DATA_BRANCH`).
+- `schedule.json`, `reminders.json`, `state.json` 20 soniyada avtomatik saqlanadi:
+  - **Asosiy:** egasining chatiga `sst_backup.json` hujjati yuborilib pinlanadi
+    (`SST_DATA_CHAT_ID` yoki `OWNER_CHAT_ID`, `BOT_TOKEN`). Bot qayta ishga
+    tushganda `getChat` → `pinned_message` orqali ma'lumotlar tiklanadi.
+  - **Ixtiyoriy nusxa:** GitHub `data` tarmog'i (`GITHUB_TOKEN`, `GITHUB_REPO`,
+    `GITHUB_DATA_BRANCH`). Kirish yopilsa (401/403) 15 daqiqaga to'xtaydi.
+  - `OWNER_CHAT_ID` — botning haqiqiy egasi; `state.json` yo'qolsa ham egasi
+    o'zgarmaydi.
 - **Bepul tarif** 15 daqiqa harakatsizlikdan keyin servisni uxlatadi, shuning
   uchun tashqi ping kerak. Asosiy: **cron-job.org** — `SST Jadval Bot — uyg'oq
   ushlash` (jobId `9092633`), har 5 daqiqada, `06:00–22:55` Toshkent
