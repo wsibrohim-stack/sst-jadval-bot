@@ -347,7 +347,7 @@ Bot **Render.com**'da ishlaydi — notbuk o'chirilgan bo'lsa ham ishlayveradi:
 | Nima | Manzil |
 |---|---|
 | Servis | https://sst-jadval-bot.onrender.com |
-| Kod (GitHub) | https://github.com/917uzz/sst-jadval-bot |
+| Kod (GitHub) | https://github.com/wsibrohim-stack/sst-jadval-bot |
 | Boshqaruv paneli | https://dashboard.render.com/web/srv-dcg9t1mc6qcc73e6lfv0 |
 | Ma'lumotlar | Telegram pinli zaxira (`sst_backup.json`) + GitHub `data` tarmog'i (zaxira nusxa) |
 
