@@ -213,6 +213,19 @@ def kb_days() -> ReplyKeyboardMarkup:
     )
 
 
+def kb_reminders() -> ReplyKeyboardMarkup:
+    """Eslatmalar bo'limi uchun pastdagi tugmalar (kunlar kabi)."""
+    return ReplyKeyboardMarkup(
+        [
+            [KeyboardButton("📋 Faol eslatmalar"), KeyboardButton("➕ Eslatma qo'shish")],
+            [KeyboardButton("⬅️ Bosh menyu")],
+        ],
+        resize_keyboard=True,
+        is_persistent=True,
+        input_field_placeholder="Eslatmani tanlang…",
+    )
+
+
 def kb_inline_days() -> InlineKeyboardMarkup:
     """Eski xabarlar uchun (moslik uchun qoldirilgan)."""
     return InlineKeyboardMarkup([
@@ -443,8 +456,8 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     text += (f"\n{LINE}\n"
              "Pastdagi <b>📅 Dars jadvali</b> tugmasini bosing —\n"
              "hafta kunlari chiqadi.\n\n"
-             "🔔 <b>Eslatmalar</b> tugmasi — chapda «📋 Faol eslatmalar»,\n"
-             "o'ngda «➕ Eslatma qo'shish», pastda «⬅️ Bosh menyu».\n"
+             "🔔 <b>Eslatmalar</b> tugmasi — pastda «📋 Faol eslatmalar»,\n"
+             "«➕ Eslatma qo'shish» va «⬅️ Bosh menyu» tugmalari chiqadi.\n"
              "Eslatma oldingi kuni 3 mahal va topshirish kuni ertalab beriladi "
              f"(<code>{', '.join(REMIND_TIMES)}</code>; "
              f"topshirish kuni <code>{DUE_REMIND_TIME}</code>).\n\n"
@@ -866,8 +879,11 @@ TEXT_ROUTES: dict[str, object] = {
     "rasm": "rasm",
     "eslatmalar": "reminders",
     "eslatma": "reminders",
-    "eslatma royxati": "reminders",
-    "eslatma ro yxati": "reminders",
+    "faol eslatmalar": "rem_list",
+    "eslatma royxati": "rem_list",
+    "eslatma ro yxati": "rem_list",
+    "eslatma qoshish": "remind",
+    "eslatma qo shish": "remind",
     "intellekt": "ai",
     "ai": "ai",
     "savol": "ai",
@@ -938,6 +954,8 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await cmd_rasm(update, context)
     elif route == "reminders":
         await cmd_reminders(update, context)
+    elif route == "rem_list":
+        await cmd_rem_list(update, context)
     elif route == "remind":
         await remind_entry(update, context)
     elif route == "ai":
@@ -1030,16 +1048,27 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if data in {"rem:hub", "rem:list"}:
         chat_id = query.message.chat_id if query.message else update.effective_chat.id
         if data == "rem:hub":
-            text, markup = _reminders_hub(chat_id)
+            text = _reminders_hub_text(chat_id)
+            try:
+                await query.edit_message_text(text, parse_mode=ParseMode.HTML)
+                await query.edit_message_reply_markup(reply_markup=None)
+            except Exception:  # noqa: BLE001
+                pass
+            await context.bot.send_message(
+                chat_id,
+                "🔔 <b>Eslatmalar</b>\nPastdagi tugmalardan foydalaning.",
+                parse_mode=ParseMode.HTML, reply_markup=kb_reminders())
         else:
             text, markup = _reminders_view(chat_id)
-        try:
-            await query.edit_message_text(text, parse_mode=ParseMode.HTML,
-                                          reply_markup=markup)
-        except Exception:  # noqa: BLE001
-            await context.bot.send_message(chat_id, text,
-                                           parse_mode=ParseMode.HTML,
-                                           reply_markup=markup)
+            try:
+                await query.edit_message_text(text, parse_mode=ParseMode.HTML,
+                                              reply_markup=markup)
+                if markup is None:
+                    await query.edit_message_reply_markup(reply_markup=None)
+            except Exception:  # noqa: BLE001
+                await context.bot.send_message(chat_id, text,
+                                               parse_mode=ParseMode.HTML,
+                                               reply_markup=kb_reminders())
         return
 
     if data == "menu":
@@ -1675,38 +1704,26 @@ def _active_reminders(chat_id: int) -> list[dict]:
     return sorted(items, key=lambda x: x.get("due", ""))
 
 
-def _reminders_hub(chat_id: int) -> tuple[str, InlineKeyboardMarkup]:
-    """Eslatmalar markazi: chapda ro'yxat, o'ngda qo'shish, pastda bosh menyu."""
+def _reminders_hub_text(chat_id: int) -> str:
+    """Eslatmalar bo'limi matni (tugmalar — pastdagi reply klaviaturada)."""
     items = _active_reminders(chat_id)
-    text = (f"🔔 <b>Eslatmalar</b>\n{LINE}\n\n"
+    return (f"🔔 <b>Eslatmalar</b>\n{LINE}\n\n"
             f"📋 Faol eslatmalar: <b>{len(items)} ta</b>\n\n"
-            "Chapdagi <b>📋 Faol eslatmalar</b> — ro'yxat va o'chirish,\n"
-            "o'ngdagi <b>➕ Eslatma qo'shish</b> — yangi eslatma qo'shish.\n"
-            "Pastdagi <b>⬅️ Bosh menyu</b> — asosiy menyuga qaytish.")
-    markup = InlineKeyboardMarkup([
-        [
-            InlineKeyboardButton("📋 Faol eslatmalar", callback_data="rem:list"),
-            InlineKeyboardButton("➕ Eslatma qo'shish", callback_data="rem:add"),
-        ],
-        [InlineKeyboardButton("⬅️ Bosh menyu", callback_data="menu")],
-    ])
-    return text, markup
+            "Pastdagi tugmalar:\n"
+            "• <b>📋 Faol eslatmalar</b> — ro'yxat va o'chirish\n"
+            "• <b>➕ Eslatma qo'shish</b> — yangi eslatma\n"
+            "• <b>⬅️ Bosh menyu</b> — asosiy menyuga qaytish")
 
 
-def _reminders_view(chat_id: int) -> tuple[str, InlineKeyboardMarkup]:
-    """Faol eslatmalar ro'yxati: chapda 🗑 tugmalari, o'ngda «➕»."""
+def _reminders_view(chat_id: int) -> tuple[str, InlineKeyboardMarkup | None]:
+    """Faol eslatmalar ro'yxati: har biri xabar ostidagi 🗑 tugmasi bilan."""
     items = _active_reminders(chat_id)
-    today = datetime.now(TZ).date()
-    add_btn = InlineKeyboardButton("➕ Eslatma qo'shish", callback_data="rem:add")
-    back_btn = InlineKeyboardButton("⬅️ Orqaga", callback_data="rem:hub")
-    menu_btn = InlineKeyboardButton("⬅️ Bosh menyu", callback_data="menu")
-
     if not items:
         text = (f"🔔 <b>Faol eslatmalar</b>\n{LINE}\n\n"
                 "📭 <b>Hozircha faol eslatma yo'q.</b>\n\n"
-                "Yangi eslatma qo'shish uchun "
+                "Yangi eslatma qo'shish uchun pastdagi "
                 "<b>➕ Eslatma qo'shish</b> tugmasini bosing.")
-        return text, InlineKeyboardMarkup([[add_btn], [back_btn], [menu_btn]])
+        return text, None
 
     lines = [f"🔔 <b>Faol eslatmalar: {len(items)} ta</b>", LINE, ""]
     kb_rows = []
@@ -1716,23 +1733,29 @@ def _reminders_view(chat_id: int) -> tuple[str, InlineKeyboardMarkup]:
         lines.append(f"     📝 {e(r['task'])}")
         lines.append(f"     🗓 {_day_label(due)}, {fmt_date(due)}")
         lines.append("")
-        left_btn = InlineKeyboardButton(
+        kb_rows.append([InlineKeyboardButton(
             f"🗑 {n}. {r['subject'][:20]} · {fmt_date(due)}",
-            callback_data=f"rem:del:{r['id']}")
-        # O'ng ustun: birinchi qatorda «➕ Eslatma qo'shish» turadi.
-        kb_rows.append([left_btn, add_btn] if n == 1 else [left_btn])
-
-    kb_rows.append([back_btn])
-    kb_rows.append([menu_btn])
-    lines.append("<i>Chapdagi 🗑 — eslatmani o'chirish.</i>")
+            callback_data=f"rem:del:{r['id']}")])
+    lines.append("<i>🗑 tugmasini bossangiz — eslatma o'chiriladi.</i>")
     return "\n".join(lines), InlineKeyboardMarkup(kb_rows)
 
 
 async def cmd_reminders(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chat_id = update.effective_chat.id
-    text, markup = _reminders_hub(chat_id)
+    text = _reminders_hub_text(chat_id)
     await update.message.reply_text(text, parse_mode=ParseMode.HTML,
-                                    reply_markup=markup)
+                                    reply_markup=kb_reminders())
+
+
+async def cmd_rem_list(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    chat_id = update.effective_chat.id
+    text, markup = _reminders_view(chat_id)
+    if markup is None:
+        await update.message.reply_text(text, parse_mode=ParseMode.HTML,
+                                        reply_markup=kb_reminders())
+    else:
+        await update.message.reply_text(text, parse_mode=ParseMode.HTML,
+                                        reply_markup=markup)
 
 
 async def on_rem_delete(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -1751,15 +1774,17 @@ async def on_rem_delete(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 job.schedule_removal()
         await query.answer(f"🗑 O'chirildi: {found['subject']}")
 
-    # Ro'yxatni yangilab ko'rsatamiz (chapda — faol eslatmalar, o'ngda — ➕).
+    # Ro'yxatni yangilab ko'rsatamiz.
     chat_id = query.message.chat_id if query.message else update.effective_chat.id
     text, markup = _reminders_view(chat_id)
     try:
         await query.edit_message_text(text, parse_mode=ParseMode.HTML,
                                       reply_markup=markup)
+        if markup is None:
+            await query.edit_message_reply_markup(reply_markup=None)
     except Exception:  # noqa: BLE001
         await context.bot.send_message(chat_id, text, parse_mode=ParseMode.HTML,
-                                       reply_markup=markup)
+                                       reply_markup=kb_reminders() if markup is None else markup)
 
 
 # --------------------------------------------------------------------------

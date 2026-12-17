@@ -96,12 +96,13 @@ Yakshanba tugmasi yo'q.
 
 ## 4.1. 🔔 Eslatmalar (fan + vazifa)
 
-Pastdagi **`🔔 Eslatmalar`** tugmasi (yoki `/eslatmalar`) — eslatmalar
-markazi: **chapda** «📋 Faol eslatmalar», **o'ngda** «➕ Eslatma qo'shish»,
-**pastda katta** «⬅️ Bosh menyu» tugmasi chiqadi. «📋 Faol eslatmalar»
-bosilganda faol ro'yxat ochiladi (har biri 🗑 tugmasi bilan o'chiriladi).
-Yangi eslatma `/eslatma` buyrug'i yoki «➕» tugmasi orqali qo'shiladi —
-3 qadamli so'rov:
+Pastdagi **`🔔 Eslatmalar`** tugmasi (yoki `/eslatmalar`) bosilganda
+pastki tugmalar xuddi `📅 Dars jadvali` → kunlar kabi almashtiriladi:
+**chapda** `📋 Faol eslatmalar`, **o'ngda** `➕ Eslatma qo'shish`,
+**eng pastda keng** `⬅️ Bosh menyu`. `📋 Faol eslatmalar` bosilganda
+faol ro'yxat chiqadi; har biri xabar ostidagi 🗑 tugmasi bilan o'chiriladi.
+Yangi eslatma `/eslatma` buyrug'i yoki `➕ Eslatma qo'shish` tugmasi orqali
+qo'shiladi — 3 qadamli so'rov:
 
 1. **Qaysi fan?** — jadvaldagi fanlar tugma bo'lib chiqadi
    (yoki `✍️ Boshqa fan` → nomini yozasiz).
