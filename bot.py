@@ -443,8 +443,8 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     text += (f"\n{LINE}\n"
              "Pastdagi <b>📅 Dars jadvali</b> tugmasini bosing —\n"
              "hafta kunlari chiqadi.\n\n"
-             "🔔 <b>Eslatmalar</b> tugmasi — chapda faol ro'yxat,\n"
-             "o'ngda «➕ Eslatma qo'shish» tugmasi.\n"
+             "🔔 <b>Eslatmalar</b> tugmasi — chapda «📋 Faol eslatmalar»,\n"
+             "o'ngda «➕ Eslatma qo'shish», pastda «⬅️ Bosh menyu».\n"
              "Eslatma oldingi kuni 3 mahal va topshirish kuni ertalab beriladi "
              f"(<code>{', '.join(REMIND_TIMES)}</code>; "
              f"topshirish kuni <code>{DUE_REMIND_TIME}</code>).\n\n"
@@ -1026,6 +1026,21 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     await query.answer()
+
+    if data in {"rem:hub", "rem:list"}:
+        chat_id = query.message.chat_id if query.message else update.effective_chat.id
+        if data == "rem:hub":
+            text, markup = _reminders_hub(chat_id)
+        else:
+            text, markup = _reminders_view(chat_id)
+        try:
+            await query.edit_message_text(text, parse_mode=ParseMode.HTML,
+                                          reply_markup=markup)
+        except Exception:  # noqa: BLE001
+            await context.bot.send_message(chat_id, text,
+                                           parse_mode=ParseMode.HTML,
+                                           reply_markup=markup)
+        return
 
     if data == "menu":
         try:
@@ -1660,19 +1675,38 @@ def _active_reminders(chat_id: int) -> list[dict]:
     return sorted(items, key=lambda x: x.get("due", ""))
 
 
+def _reminders_hub(chat_id: int) -> tuple[str, InlineKeyboardMarkup]:
+    """Eslatmalar markazi: chapda ro'yxat, o'ngda qo'shish, pastda bosh menyu."""
+    items = _active_reminders(chat_id)
+    text = (f"🔔 <b>Eslatmalar</b>\n{LINE}\n\n"
+            f"📋 Faol eslatmalar: <b>{len(items)} ta</b>\n\n"
+            "Chapdagi <b>📋 Faol eslatmalar</b> — ro'yxat va o'chirish,\n"
+            "o'ngdagi <b>➕ Eslatma qo'shish</b> — yangi eslatma qo'shish.\n"
+            "Pastdagi <b>⬅️ Bosh menyu</b> — asosiy menyuga qaytish.")
+    markup = InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton("📋 Faol eslatmalar", callback_data="rem:list"),
+            InlineKeyboardButton("➕ Eslatma qo'shish", callback_data="rem:add"),
+        ],
+        [InlineKeyboardButton("⬅️ Bosh menyu", callback_data="menu")],
+    ])
+    return text, markup
+
+
 def _reminders_view(chat_id: int) -> tuple[str, InlineKeyboardMarkup]:
-    """Chapda faol eslatmalar ro'yxati, o'ngda «➕ Eslatma qo'shish»."""
+    """Faol eslatmalar ro'yxati: chapda 🗑 tugmalari, o'ngda «➕»."""
     items = _active_reminders(chat_id)
     today = datetime.now(TZ).date()
     add_btn = InlineKeyboardButton("➕ Eslatma qo'shish", callback_data="rem:add")
-    back_btn = InlineKeyboardButton("⬅️ Bosh menyu", callback_data="menu")
+    back_btn = InlineKeyboardButton("⬅️ Orqaga", callback_data="rem:hub")
+    menu_btn = InlineKeyboardButton("⬅️ Bosh menyu", callback_data="menu")
 
     if not items:
-        text = (f"🔔 <b>Eslatmalar</b>\n{LINE}\n\n"
+        text = (f"🔔 <b>Faol eslatmalar</b>\n{LINE}\n\n"
                 "📭 <b>Hozircha faol eslatma yo'q.</b>\n\n"
                 "Yangi eslatma qo'shish uchun "
                 "<b>➕ Eslatma qo'shish</b> tugmasini bosing.")
-        return text, InlineKeyboardMarkup([[add_btn], [back_btn]])
+        return text, InlineKeyboardMarkup([[add_btn], [back_btn], [menu_btn]])
 
     lines = [f"🔔 <b>Faol eslatmalar: {len(items)} ta</b>", LINE, ""]
     kb_rows = []
@@ -1689,13 +1723,14 @@ def _reminders_view(chat_id: int) -> tuple[str, InlineKeyboardMarkup]:
         kb_rows.append([left_btn, add_btn] if n == 1 else [left_btn])
 
     kb_rows.append([back_btn])
+    kb_rows.append([menu_btn])
     lines.append("<i>Chapdagi 🗑 — eslatmani o'chirish.</i>")
     return "\n".join(lines), InlineKeyboardMarkup(kb_rows)
 
 
 async def cmd_reminders(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chat_id = update.effective_chat.id
-    text, markup = _reminders_view(chat_id)
+    text, markup = _reminders_hub(chat_id)
     await update.message.reply_text(text, parse_mode=ParseMode.HTML,
                                     reply_markup=markup)
 
