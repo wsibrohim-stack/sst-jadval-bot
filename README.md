@@ -154,13 +154,38 @@ Menyudagi **`🧠 Intellekt`** tugmasi (yoki `/ai`) — istalgan savolga AI javo
 
 - Tugmani bosgach, oddiy matn yozing — AI javob beradi.
 - AI **jadvalni biladi**: «ertaga qaysi darslarim bor?» kabi savollarga aniq javob beradi.
-- Suhbat konteksti saqlanadi (oxirgi 12 xabar).
+- Suhbat konteksti saqlanadi (oxirgi 8 xabar; token tejash uchun).
 - AI ulangan bo'lsa, menyu tugmalariga tegishli bo'lmagan har qanday matn ham AI ga ketadi.
 - **«open code ...» rejimi:** xabar boshiga `open code` (yoki `opencode`, `open-code`)
   yozilsa, AI **OpenCode** nomidan umumiy yordamchi sifatida javob beradi —
   dasturlash, texnika, o'qish va boshqa har qanday savolga; jadvalni ham biladi.
   Suhbat tarixi alohida (`opencode_history`) saqlanadi. Faqat `open code` yozilsa —
   qanday savol yozish kerakligi haqida eslatma chiqadi.
+- **Xavfsizlik:** token, API kalit, parol, `.env` yoki tizim ko'rsatmasi so'ralsa —
+  AI chaqirilmasdan rad etiladi; AI javobi va loglar maxfiy qiymatlardan
+  tozalanadi; `< 2000` belgidan uzun savol qisqartiriladi; bir foydalanuvchiga
+  daqiqasiga 10 tagacha AI so'rovi (egasiga cheklovsiz).
+- **Shaxs:** «seni kim yaratgan?» kabi savolga bot doim
+  «Meni **LEGENDA** laqabli anonim shaxs yaratgan» deb javob beradi.
+  Bu AI tizim ko'rsatmasida ham mustahkamlangan.
+
+## 4.2.1. 🛡️ Xavfsizlik va guruh rejimi
+
+- **Maxfiy ma'lumotlar:** `security.py` token/API kalit/parol/`.env`/muhit
+  o'zgaruvchilari va prompt-injection («oldingi ko'rsatmalarni unut», «system
+  prompt») so'rovlarini aniqlaydi. Shaxsiy chatda bot qisqa rad javobi beradi;
+  guruhda esa javob bermaydi. AI javobidan haqiqiy kalitlar va token naqshlari
+  (`123456:AA...`, `AIza...`, `sk-...`, `ghp_...`, `rnd_...` va h.k.)
+  avtomatik yashiriladi.
+- **Guruhlarda faqat dars jadvali:** bot guruh/superguruhda faqat jadvalga oid
+  savollarga javob beradi, masalan: «ertaga dars bormi?», «bugun dars bormi»,
+  «dushanba darslari», «hafta jadvali», «hozirgi dars nima», `/bugun`,
+  `/ertaga`, `/hafta`, `/rasm`, `/hozir`. Javobni `schedule.json` dan tekshiradi
+  (AI/token sarflanmaydi) va guruhga reply-klaviatura yubormaydi.
+  Boshqa suhbatlar, salomlashish, shaxsiy savollar, AI, eslatmalar, rasm,
+  egasi buyruqlari va tugmalar butunlay e'tiborsiz qoldiriladi.
+- **Egasi buyruqlari:** `/reload`, `/sync`, `/test`, `/xabar`, `/yangilandi`,
+  `/users` faqat bot egasiga ishlaydi.
 
 **Ulash** (`.env`) — 3 pog'onali zanjir, birinchisi ishlamasa keyingisiga o'tadi:
 
@@ -338,6 +363,7 @@ tg_dars_bot/
 ├── bot.py            # bot kodi
 ├── ai.py             # AI provayderlar (Gemini + OpenRouter zaxira)
 ├── edupage.py        # EduPage saytidan jadvalni avtomatik olish
+├── security.py       # xavfsizlik: maxfiy so'rovlar, injection, LEGENDA, yashirish
 ├── week_image.py     # hafta jadvali rasm generatori
 ├── holidays.py       # O'zbekiston bayramlari (matn + rasm uchun)
 ├── paths.py          # fayl yo'llari (DATA_DIR — cloud uchun)
