@@ -10,15 +10,17 @@
       "sent": [
         0,
         1,
-        2
+        2,
+        3
       ],
-      "done": false,
+      "done": true,
       "lesson": {
         "start": "13:00",
         "end": "14:20",
         "room": "II/205",
         "teacher": "Ismayilov A."
-      }
+      },
+      "done_at": "2026-12-18T07:30:00+05:00"
     }
   ]
 }
