@@ -2463,10 +2463,21 @@ def start_health_server() -> None:
     log.info("Health server: :%s", port)
 
 
+def _ensure_open_event_loop() -> None:
+    """Oldingi urinish yopgan event loop o'rniga yangi, ochiq loop qo'yadi."""
+    try:
+        loop = asyncio.get_event_loop()
+    except RuntimeError:
+        loop = None
+    if loop is None or loop.is_closed():
+        asyncio.set_event_loop(asyncio.new_event_loop())
+
+
 def run_forever() -> None:
     """Tarmoq uzilsa yoki xato bo'lsa — bot o'zini qayta ishga tushiradi."""
     delay = 5
     while True:
+        _ensure_open_event_loop()
         try:
             code = main()
         except SystemExit:
