@@ -78,6 +78,14 @@ def vision_enabled() -> bool:
     return bool(providers())
 
 
+def _max_tokens() -> int:
+    raw = _env("AI_MAX_TOKENS", "900")
+    try:
+        return max(0, min(4000, int(raw)))
+    except ValueError:
+        return 900
+
+
 async def _openai_chat(provider: dict[str, str], messages: list[dict],
                        model: str, timeout: float) -> str:
     payload = {
@@ -85,6 +93,9 @@ async def _openai_chat(provider: dict[str, str], messages: list[dict],
         "messages": messages,
         "temperature": 0.3,
     }
+    limit = _max_tokens()
+    if limit:
+        payload["max_tokens"] = limit
     headers = {
         "Authorization": f"Bearer {provider['key']}",
         "Content-Type": "application/json",

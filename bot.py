@@ -43,6 +43,7 @@ from telegram.ext import (
 from week_image import render_week_image
 import ai
 import cloud_store
+import edupage
 import holidays
 
 # --------------------------------------------------------------------------
@@ -102,6 +103,13 @@ def _read_json(path: Path, default):
 
 def load_schedule() -> dict:
     return _read_json(SCHEDULE_FILE, {"meta": {}, "days": {}})
+
+
+def save_schedule(schedule: dict) -> None:
+    tmp = SCHEDULE_FILE.with_suffix(".tmp")
+    with tmp.open("w", encoding="utf-8") as fh:
+        json.dump(schedule, fh, ensure_ascii=False, indent=2)
+    tmp.replace(SCHEDULE_FILE)
 
 
 def load_state() -> dict:
@@ -553,6 +561,131 @@ async def watch_schedule(context: ContextTypes.DEFAULT_TYPE):
     log.info("Yangilanish xabari: %s ta foydalanuvchiga yuborildi", sent)
 
 
+# ---- EduPage bilan avtomatik sinxronizatsiya -----------------------------
+SYNC_LOCK = asyncio.Lock()
+SYNC_NOTIFY_DAYS_LIMIT = 3
+SYNC_LAST_ERROR = {"text": "", "at": 0.0}
+
+
+def _sync_error(exc: Exception) -> None:
+    now = time.time()
+    text = str(exc)
+    if text != SYNC_LAST_ERROR["text"] or now - SYNC_LAST_ERROR["at"] > 1800:
+        log.warning("EduPage sinxronizatsiya xatosi: %s", text[:300])
+        SYNC_LAST_ERROR["text"] = text
+        SYNC_LAST_ERROR["at"] = now
+
+
+def _sync_ok() -> None:
+    SYNC_LAST_ERROR["text"] = ""
+    SYNC_LAST_ERROR["at"] = 0.0
+
+
+def _lesson_line(item: dict) -> str:
+    day = DAYS_TITLE[DAYS.index(item["day"])] if item.get("day") in DAYS else ""
+    room = f" ({e(str(item['room']))})" if item.get("room") else ""
+    return (f"• {day}, {item.get('start', '')}–{item.get('end', '')} — "
+            f"{e(str(item.get('subject', '')))}{room}")
+
+
+def _sync_message(meta: dict, added: list[dict], removed: list[dict]) -> str:
+    lines = ["📅 <b>Dars jadvali yangilandi!</b>"]
+    try:
+        start = date.fromisoformat(str(meta.get("valid_from")))
+        end = date.fromisoformat(str(meta.get("valid_to")))
+        lines.append(f"🗓 <b>{_week_label(start, end)}</b>")
+    except (TypeError, ValueError):
+        pass
+    lines.append("")
+    if added:
+        lines.append(f"➕ <b>Qo'shildi: {len(added)} ta</b>")
+        lines.extend(_lesson_line(it) for it in added[:SYNC_NOTIFY_DAYS_LIMIT])
+        if len(added) > SYNC_NOTIFY_DAYS_LIMIT:
+            lines.append(f"<i>… yana {len(added) - SYNC_NOTIFY_DAYS_LIMIT} ta</i>")
+    if removed:
+        if added:
+            lines.append("")
+        lines.append(f"➖ <b>Olib tashlandi: {len(removed)} ta</b>")
+        lines.extend(_lesson_line(it) for it in removed[:SYNC_NOTIFY_DAYS_LIMIT])
+        if len(removed) > SYNC_NOTIFY_DAYS_LIMIT:
+            lines.append(f"<i>… yana {len(removed) - SYNC_NOTIFY_DAYS_LIMIT} ta</i>")
+    if not added and not removed:
+        lines.append("Jadval yangi haftaga moslashtirildi.")
+    lines.append("")
+    lines.append("Yangi jadval bilan tanishing 👇")
+    text = "\n".join(lines)
+    if len(text) > 950:
+        text = text[:940].rsplit("\n", 1)[0] + "\n…"
+    return text
+
+
+async def sync_edupage(context: ContextTypes.DEFAULT_TYPE | None,
+                       notify: bool = True) -> dict:
+    """EduPage'dagi joriy jadvalni oladi; o'zgargan bo'lsa darhol xabar beradi."""
+    global LAST_MTIME
+    async with SYNC_LOCK:
+        old = load_schedule()
+        old_days = old.get("days") or {}
+        old_total = sum(len(v or []) for v in old_days.values())
+        try:
+            new = await edupage.fetch_schedule(existing_meta=old.get("meta"))
+        except Exception as exc:  # noqa: BLE001
+            _sync_error(exc)
+            return {"status": "error", "error": str(exc)}
+
+        new_days = new.get("days") or {}
+        new_total = sum(len(v or []) for v in new_days.values())
+        if old_total > 0 and new_total == 0:
+            _sync_error(RuntimeError("EduPage bo'sh jadval qaytardi"))
+            return {"status": "error", "error": "EduPage bo'sh jadval qaytardi"}
+        _sync_ok()
+
+        content_changed = edupage.schedule_changed(old_days, new_days)
+        old_meta = old.get("meta") or {}
+        new_meta = new.get("meta") or {}
+        meta_changed = any(old_meta.get(k) != new_meta.get(k)
+                           for k in ("valid_from", "valid_to", "tt_num"))
+
+        if not content_changed and not meta_changed:
+            return {"status": "same"}
+
+        added, removed = (edupage.diff_schedule(old_days, new_days)
+                          if content_changed else ([], []))
+        save_schedule(new)
+        LAST_MTIME = SCHEDULE_FILE.stat().st_mtime
+
+        if not content_changed:
+            log.info("EduPage: jadval davri yangilandi (%s – %s), darslar o'zgarmadi",
+                     new_meta.get("valid_from"), new_meta.get("valid_to"))
+            return {"status": "meta", "meta": new_meta}
+
+        text = _sync_message(new_meta, added, removed)
+        log.info("EduPage: jadval o'zgardi (+%s / -%s dars) — yangilanmoqda",
+                 len(added), len(removed))
+        try:
+            photo = ensure_week_image()
+        except Exception as exc:  # noqa: BLE001
+            log.error("Rasm chizilmadi: %s", exc)
+            photo = None
+
+        sent = 0
+        if notify and context is not None:
+            sent = await broadcast(context, text, photo)
+            log.info("EduPage yangilanish xabari: %s ta foydalanuvchiga yuborildi", sent)
+        return {
+            "status": "changed",
+            "added": added,
+            "removed": removed,
+            "sent": sent,
+            "text": text,
+            "total": new_total,
+        }
+
+
+async def edupage_sync_job(context: ContextTypes.DEFAULT_TYPE):
+    await sync_edupage(context, notify=True)
+
+
 def _week_label(start: date, end: date) -> str:
     return f"{start.day}-{MONTHS[start.month - 1]} – {end.day}-{MONTHS[end.month - 1]}"
 
@@ -721,6 +854,37 @@ async def cmd_reload(update: Update, context: ContextTypes.DEFAULT_TYPE):
         parse_mode=ParseMode.HTML, reply_markup=kb_main())
 
 
+async def cmd_sync(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Egasi uchun: EduPage bilan darhol sinxronlash."""
+    if not is_owner(update):
+        await update.message.reply_text("⛔ Faqat bot egasi uchun.")
+        return
+    await update.message.reply_text("⏳ EduPage bilan tekshirilmoqda…")
+    res = await sync_edupage(context, notify=True)
+    status = res.get("status")
+    if status == "changed":
+        await update.message.reply_text(
+            f"✅ <b>Jadval yangilandi!</b>\n"
+            f"➕ Qo'shildi: <b>{len(res.get('added') or [])}</b> ta\n"
+            f"➖ Olib tashlandi: <b>{len(res.get('removed') or [])}</b> ta\n"
+            f"📨 Xabar: <b>{res.get('sent', 0)}</b> ta foydalanuvchiga",
+            parse_mode=ParseMode.HTML)
+    elif status == "meta":
+        await update.message.reply_text(
+            "✅ <b>Jadval davri yangilandi.</b>\nDarslar o'zgarmadi.",
+            parse_mode=ParseMode.HTML)
+    elif status == "same":
+        schedule = load_schedule()
+        days = sum(len(v or []) for v in schedule.get("days", {}).values())
+        await update.message.reply_text(
+            f"✅ <b>O'zgarish yo'q.</b>\nEduPage'dagi jadval bilan bir xil "
+            f"(<b>{days}</b> ta dars).", parse_mode=ParseMode.HTML)
+    else:
+        await update.message.reply_text(
+            f"⚠️ EduPage'dan olinmadi: <code>{e(str(res.get('error', ''))[:200])}</code>",
+            parse_mode=ParseMode.HTML)
+
+
 async def cmd_test(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await daily_job(context)
 
@@ -749,7 +913,7 @@ def ai_system_prompt() -> str:
     lines = [
         "Sen SST-101 guruhi talabasining shaxsiy o'quv yordamchisisan.",
         "Har doim o'zbek tilida (lotin alifbosida) javob ber.",
-        "Qisqa, aniq va amaliy javob ber. Keraksiz uzun matn yozma.",
+        "Qisqa, aniq va amaliy javob ber. Keraksiz uzun matn yozma; token tejash uchun lo'nda yoz.",
         "Javobni oddiy matnda yoz: Markdown belgilarini (** qalin **, # sarlavha,",
         "``` kod bloki) ishlatma. Ro'yxat uchun «- » yoki raqamlardan foydalan.",
         f"Bugun: {today.isoformat()}, {DAYS[today.weekday()]}.",
@@ -761,9 +925,13 @@ def ai_system_prompt() -> str:
         lines.append(f"Guruh: {meta['group']}.")
     if meta.get("institution"):
         lines.append(f"Muassasa: {meta['institution']}.")
+    if meta.get("valid_from") and meta.get("valid_to"):
+        lines.append(f"Jadval amal qiladi: {meta['valid_from']} – {meta['valid_to']}.")
+    if meta.get("updated_at"):
+        lines.append(f"Jadval oxirgi yangilangan: {meta['updated_at']}.")
 
     lines.append("")
-    lines.append("Talabaning haftalik dars jadvali:")
+    lines.append("Talabaning haftalik dars jadvali (eng so'nggi holat):")
     for idx in range(6):
         items = sched.get("days", {}).get(DAYS[idx], []) or []
         if not items:
@@ -853,9 +1021,9 @@ async def ai_answer(update: Update, context: ContextTypes.DEFAULT_TYPE,
         return
 
     answer = _plain_ai(answer)
-    history += [{"role": "user", "content": question},
-                {"role": "assistant", "content": answer}]
-    context.user_data[history_key] = history[-12:]
+    history += [{"role": "user", "content": question[:2000]},
+                {"role": "assistant", "content": answer[:3000]}]
+    context.user_data[history_key] = history[-8:]
 
     for chunk in _split(answer, 3500):
         await update.message.reply_text(chunk, reply_markup=kb_main(),
@@ -1890,6 +2058,7 @@ def build_app(token: str) -> Application:
     app.add_handler(CommandHandler("users", cmd_users))
     app.add_handler(CommandHandler("id", cmd_id))
     app.add_handler(CommandHandler("reload", cmd_reload))
+    app.add_handler(CommandHandler(["sync", "sinxron", "yangila"], cmd_sync))
     app.add_handler(CommandHandler("test", cmd_test))
     app.add_handler(MessageHandler(filters.PHOTO | filters.Document.IMAGE, on_photo))
     app.add_handler(CallbackQueryHandler(on_rem_delete, pattern=r"^rem:del:"))
@@ -1900,6 +2069,14 @@ def build_app(token: str) -> Application:
                             name="kunlik-eslatma", job_kwargs=JOB_KWARGS)
     app.job_queue.run_repeating(watch_schedule, interval=30, first=10,
                                 name="jadval-kuzatuvchisi")
+    try:
+        sync_every = int(read_env("EDUPAGE_INTERVAL", "300") or "300")
+    except ValueError:
+        sync_every = 300
+    if sync_every > 0:
+        app.job_queue.run_repeating(
+            edupage_sync_job, interval=max(60, sync_every), first=8,
+            name="edupage-sinxron", job_kwargs=JOB_KWARGS)
     return app
 
 

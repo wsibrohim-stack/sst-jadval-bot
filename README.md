@@ -240,6 +240,25 @@ Bu jadval qaysi haftaga tegishli?
 
 ## 6. Jadvalni yangilash
 
+### 6.0. EduPage bilan avtomatik sinxronizatsiya
+
+Bot har **5 daqiqada** (sozlanadi: `EDUPAGE_INTERVAL`, soniyada) ochiq
+`https://time.edupage.org/timetable/` saytidan joriy jadvalni tekshiradi:
+standart jadval raqami (`tt_num`) olinadi, `SST-101-26` sinfiga tegishli
+darslar `schedule.json` formatiga aylantiriladi. Bu AI/token ishlatmaydi.
+
+- Darslar o'zgarsa: `schedule.json` yangilanadi, hafta rasmi qayta chiziladi
+  va **darhol barcha foydalanuvchilarga** «📅 Dars jadvali yangilandi!»
+  xabari o'zgargan darslar ro'yxati bilan yuboriladi.
+- Faqat hafta sanasi o'zgarsa (darslar bir xil): jimgina yangilanadi.
+- Sayt vaqtincha ishlamasa: eski jadval saqlanib qoladi, keyingi urinishda
+  qayta tekshiriladi.
+- Qo'lda tekshirish (egasi uchun): `/sync` (yoki `/sinxron`, `/yangila`).
+- Sozlamalar: `EDUPAGE_URL` (standart `https://time.edupage.org`),
+  `EDUPAGE_CLASS` (standart `SST-101-26`), `EDUPAGE_INTERVAL` (standart 300).
+
+### 6.0.1. Qo'lda tahrirlash
+
 Barcha ma'lumot `schedule.json` faylida. Tuzilishi:
 
 ```json
@@ -318,6 +337,7 @@ python announce.py --text "Matn"        :: faqat matn
 tg_dars_bot/
 ├── bot.py            # bot kodi
 ├── ai.py             # AI provayderlar (Gemini + OpenRouter zaxira)
+├── edupage.py        # EduPage saytidan jadvalni avtomatik olish
 ├── week_image.py     # hafta jadvali rasm generatori
 ├── holidays.py       # O'zbekiston bayramlari (matn + rasm uchun)
 ├── paths.py          # fayl yo'llari (DATA_DIR — cloud uchun)
