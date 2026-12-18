@@ -9,7 +9,8 @@
     "valid_to": "2026-12-19",
     "source": "time.edupage.org",
     "note": "Jadval har hafta takrorlanadi. O'zgarish bo'lsa schedule.json yangilanadi.",
-    "updated_at": "2026-12-14T17:05:07"
+    "updated_at": "2026-12-18T13:56:02+05:00",
+    "tt_num": "211"
   },
   "days": {
     "dushanba": [
