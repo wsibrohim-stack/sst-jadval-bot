@@ -1497,7 +1497,156 @@ def _assistant_context_lines(chat_id: int | None) -> list[str]:
     return out
 
 
-def ai_system_prompt(chat_id: int | None = None) -> str:
+_RE_SCHED_TOPIC = re.compile(
+    r"(?:^|\s)(?:dars\w*|jadval\w*|raspisan\w*|schedule|timetable|"
+    r"lesson\w*|class(?:es)?|paralar?|xona\w*|qituvchi\w*|"
+    r"жадвал\w*|расписан\w*|урок\w*|занят\w*|пар[аы]|предмет\w*)(?=\s|$)"
+)
+_RE_OTHER_DAY_Q = re.compile(
+    r"(?:^|\s)(?:qaysi\s+kun\w*|necha\s+kun\w*|boshqa\s+kun\w*|kunlar\w*)(?=\s|$)"
+)
+
+
+def _schedule_scope(question: str | None) -> tuple[str, object]:
+    """Savolga qarab jadval kontekstini tanlaydi.
+
+    Qaytaradi: ("none", None) — jadval kerak emas;
+               ("week", None) — butun haftalik jadval;
+               ("weekday", idx) — haftaning aniq kuni;
+               ("days", {...}) — bugun / ertaga / indin kabi kunlar.
+    """
+    if question is None:
+        return "week", None
+    norm = normalize(question)
+    if not norm:
+        return "week", None
+
+    has_tomorrow = bool(_RE_TOMORROW.search(norm))
+    has_today = bool(_RE_TODAY.search(norm))
+    has_in2 = bool(_RE_IN2.search(norm))
+    has_now = bool(_RE_NOW.search(norm))
+    has_week = bool(_RE_WEEK.search(norm))
+    weekday_idx = next(
+        (i for i, rx in _DAY_RE_LIST if rx.search(norm)), None)
+    has_topic = bool(
+        has_tomorrow or has_today or has_in2 or has_now or has_week
+        or weekday_idx is not None
+        or _STRONG_SCHEDULE_RE.search(norm)
+        or _WEAK_SCHEDULE_RE.search(norm)
+        or _RE_SCHED_TOPIC.search(norm)
+        or _RE_OTHER_DAY_Q.search(norm)
+    )
+    if not has_topic:
+        return "none", None
+
+    if has_tomorrow or has_today or has_in2 or has_now:
+        if weekday_idx is not None and not (has_tomorrow or has_today or has_in2):
+            return "weekday", weekday_idx
+        return "days", {
+            "today": has_today,
+            "tomorrow": has_tomorrow,
+            "in2": has_in2,
+            "now": has_now,
+            "weekday": weekday_idx,
+        }
+    if weekday_idx is not None:
+        return "weekday", weekday_idx
+    return "week", None
+
+
+def _day_lesson_lines(d: date, sched: dict) -> list[str]:
+    if d.weekday() == 6:
+        return ["- Dars yo'q (yakshanba — dam olish kuni)."]
+    items = sched.get("days", {}).get(DAYS[d.weekday()], []) or []
+    if not items:
+        return ["- Dars yo'q."]
+    out: list[str] = []
+    for it in items:
+        row = (f"- {it.get('start', '')}-{it.get('end', '')} "
+               f"{it.get('subject', '')}")
+        if it.get("room"):
+            row += f" ({it['room']})"
+        if it.get("teacher"):
+            row += f", {it['teacher']}"
+        out.append(row)
+    return out
+
+
+def _schedule_day_block(label: str, d: date, sched: dict) -> list[str]:
+    meta = sched.get("meta", {})
+    group = f" ({meta['group']})" if meta.get("group") else ""
+    lines = [f"{label} ({fmt_date_full(d)}) dars jadvali{group}:"]
+    lines.extend(_day_lesson_lines(d, sched))
+    return lines
+
+
+def _schedule_context_lines(chat_id: int | None, question: str | None,
+                            sched: dict) -> list[str]:
+    """AI promptiga jadvaldan faqat savolga kerakli qismini qo'shadi.
+
+    «Ertaga qanday darslarim bor?» → faqat ertangi kunning jadvali (SST
+    jadvalidan). Hafta/jadval so'ralsa — butun hafta. Boshqa savollarda
+    jadval umuman qo'shilmaydi (token tejaladi).
+    """
+    kind, payload = _schedule_scope(question)
+    if kind == "none":
+        return []
+
+    today = datetime.now(TZ).date()
+    meta = sched.get("meta", {})
+    group = f" ({meta['group']})" if meta.get("group") else ""
+
+    if kind == "week":
+        lines = [f"Talabaning haftalik dars jadvali (eng so'nggi holat){group}:"]
+        for idx in range(6):
+            items = sched.get("days", {}).get(DAYS[idx], []) or []
+            if not items:
+                lines.append(f"- {DAYS_TITLE[idx]}: dars yo'q")
+                continue
+            parts = [
+                f"{it.get('start', '')}-{it.get('end', '')} "
+                f"{it.get('subject', '')}"
+                f"{' (' + str(it['room']) + ')' if it.get('room') else ''}"
+                for it in items
+            ]
+            lines.append(f"- {DAYS_TITLE[idx]}: " + "; ".join(parts))
+        return lines
+
+    if kind == "weekday":
+        idx = int(payload)
+        target = today + timedelta(days=(idx - today.weekday()) % 7)
+        return _schedule_day_block(DAYS_TITLE[idx].capitalize(), target, sched)
+
+    flags = payload if isinstance(payload, dict) else {}
+    lines: list[str] = []
+    seen: set[date] = set()
+
+    def add(label: str, d: date) -> None:
+        if d in seen:
+            return
+        seen.add(d)
+        if lines:
+            lines.append("")
+        lines.extend(_schedule_day_block(label, d, sched))
+
+    if flags.get("now"):
+        add("Hozirgi kun", today)
+    if flags.get("today"):
+        add("Bugun", today)
+    if flags.get("tomorrow"):
+        add("Ertaga", today + timedelta(days=1))
+    if flags.get("in2"):
+        add("Indin", today + timedelta(days=2))
+    wd = flags.get("weekday")
+    if wd is not None:
+        idx = int(wd)
+        add(DAYS_TITLE[idx].capitalize(),
+            today + timedelta(days=(idx - today.weekday()) % 7))
+    return lines
+
+
+def ai_system_prompt(chat_id: int | None = None,
+                     question: str | None = None) -> str:
     today = datetime.now(TZ).date()
     sched = load_schedule()
     meta = sched.get("meta", {})
@@ -1535,17 +1684,15 @@ def ai_system_prompt(chat_id: int | None = None) -> str:
     if meta.get("updated_at"):
         lines.append(f"Jadval oxirgi yangilangan: {meta['updated_at']}.")
 
+    sched_lines = _schedule_context_lines(chat_id, question, sched)
     lines.append("")
-    lines.append("Talabaning haftalik dars jadvali (eng so'nggi holat):")
-    for idx in range(6):
-        items = sched.get("days", {}).get(DAYS[idx], []) or []
-        if not items:
-            lines.append(f"- {DAYS_TITLE[idx]}: dars yo'q")
-            continue
-        parts = [f"{it.get('start','')}-{it.get('end','')} {it.get('subject','')}"
-                 f"{' (' + str(it['room']) + ')' if it.get('room') else ''}"
-                 for it in items]
-        lines.append(f"- {DAYS_TITLE[idx]}: " + "; ".join(parts))
+    if sched_lines:
+        lines.extend(sched_lines)
+    else:
+        lines.append("Dars jadvali ma'lumotlari bu savolga qo'shilmadi. Agar "
+                     "foydalanuvchi dars jadvali yoki kunlar haqida so'rasa, "
+                     "aniq javob uchun /bugun yoki /ertaga buyrug'ini "
+                     "ishlatishni taklif qil.")
 
     ctx = _assistant_context_lines(chat_id)
     if ctx:
@@ -1554,7 +1701,9 @@ def ai_system_prompt(chat_id: int | None = None) -> str:
         lines.extend(ctx)
 
     lines.append("")
-    lines.append("Jadval bo'yicha savol bersa — shu ma'lumotdan foydalan.")
+    if sched_lines:
+        lines.append("Jadval bo'yicha savol bersa — yuqoridagi jadval "
+                     "ma'lumotidan (SST jadvalidan) foydalan.")
     lines.append("Bilmasang — taxmin qilma, aniq ayt.")
     return "\n".join(lines)
 
@@ -1570,7 +1719,9 @@ async def cmd_ai(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "🧠 <b>Intellekt</b>\n"
         f"{LINE}\n\n"
         "Endi istalgan savolingizni yozing — javob beraman.\n"
-        "Jadval, eslatmalar, vazifalar va yozuvlaringizni ham bilaman.\n\n"
+        "Ertangi kun haqida so'rasangiz — dars jadvalini SST jadvalidan "
+        "olib, aytib beraman.\n"
+        "Eslatmalar, vazifalar va yozuvlaringizni ham bilaman.\n\n"
         "<i>Masalan:</i>\n"
         "• «Ertaga qaysi darslarim bor?»\n"
         "• «Bugun qanday vazifalarim bor?»\n"
@@ -1589,9 +1740,10 @@ def _plain_ai(text: str) -> str:
 OPEN_CODE_RE = re.compile(r"^\s*open[\s\-]*code\b[\s,:;\-–—]*", re.IGNORECASE)
 
 
-def opencode_system_prompt(chat_id: int | None = None) -> str:
+def opencode_system_prompt(chat_id: int | None = None,
+                           question: str | None = None) -> str:
     """«open code» murojaati uchun umumiy yordamchi prompti (jadvalni ham biladi)."""
-    base = ai_system_prompt(chat_id).replace(
+    base = ai_system_prompt(chat_id, question).replace(
         "Sen SST-101 guruhi talabasining shaxsiy o'quv yordamchisisan.",
         "Sen OpenCode — foydalanuvchining shaxsiy AI yordamchisisan. "
         "Foydalanuvchi sizga «open code» deb murojaat qildi.",
@@ -1674,8 +1826,10 @@ async def ai_answer(update: Update, context: ContextTypes.DEFAULT_TYPE,
 
     try:
         chat_id = getattr(update.effective_chat, "id", None)
-        answer = await ai.ask(question, system=system or ai_system_prompt(chat_id),
-                              history=history)
+        answer = await ai.ask(
+            question,
+            system=system or ai_system_prompt(chat_id, question),
+            history=history)
     except Exception as exc:  # noqa: BLE001
         log.warning("AI xatosi: %s", security.safe_error(exc))
         await update.message.reply_text(
@@ -1733,9 +1887,9 @@ _DAY_RE_LIST = [
     (5, re.compile(r"(?:^|\s)(?:shanba|шанба|суббот\w*)(?=\s|$)")),
     (6, re.compile(r"(?:^|\s)(?:yakshanba|якшанба|воскресен\w*)(?=\s|$)")),
 ]
-_RE_TODAY = re.compile(r"(?:^|\s)(?:bugun|bu\s+kun|today|сегодня|бугун)(?=\s|$)")
-_RE_TOMORROW = re.compile(r"(?:^|\s)(?:ertaga|ertangi|tomorrow|завтра|эртага)(?=\s|$)")
-_RE_IN2 = re.compile(r"(?:^|\s)(?:indin|indinga|in\s+2|послезавтра)(?=\s|$)")
+_RE_TODAY = re.compile(r"(?:^|\s)(?:bugun\w*|bu\s+kun\w*|today|сегодня|бугун\w*)(?=\s|$)")
+_RE_TOMORROW = re.compile(r"(?:^|\s)(?:ertaga\w*|ertangi\w*|tomorrow|завтра\w*|эртага\w*)(?=\s|$)")
+_RE_IN2 = re.compile(r"(?:^|\s)(?:indin\w*|in\s+2|послезавтра)(?=\s|$)")
 _RE_NOW = re.compile(
     r"(?:^|\s)(?:hozir|hozirgi|keyingi\s+dars|now|current|сейчас|"
     r"текущ\w*|следующ\w*)(?=\s|$)"
@@ -1983,7 +2137,8 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
         await ai_answer(
             update, context, question=question,
-            system=opencode_system_prompt(getattr(update.effective_chat, "id", None)),
+            system=opencode_system_prompt(
+                getattr(update.effective_chat, "id", None), question),
             history_key="opencode_history")
         return
 

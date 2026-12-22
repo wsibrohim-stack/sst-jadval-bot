@@ -175,7 +175,12 @@ Natija: bugun **09:00, 15:00, 20:00** da uch marta eslatma keladi:
 Menyudagi **`🧠 Intellekt`** tugmasi (yoki `/ai`) — istalgan savolga AI javob beradi.
 
 - Tugmani bosgach, oddiy matn yozing — AI javob beradi.
-- AI **jadvalni biladi**: «ertaga qaysi darslarim bor?» kabi savollarga aniq javob beradi.
+- **Jadval — faqat kerak bo'lganda:** savol ertaga/bugun/indin, hafta kuni,
+  «dars», «jadval», «hafta» kabi so'zlarga tegishli bo'lsa, AI ga SST
+  jadvalidan (`schedule.json`) faqat o'sha kunga tegishli darslar qo'shiladi.
+  Masalan, «ertaga qaysi darslarim bor?» → faqat ertangi kunning jadvali
+  (sana, fan, vaqt, xona, o'qituvchi). «Hafta jadvali» so'ralsa — butun hafta.
+  Boshqa umumiy savollarda jadval promptga qo'shilmaydi (token tejaladi).
 - Suhbat konteksti saqlanadi (oxirgi 8 xabar; token tejash uchun).
 - AI ulangan bo'lsa, menyu tugmalariga tegishli bo'lmagan har qanday matn ham AI ga ketadi.
 - **«open code ...» rejimi:** xabar boshiga `open code` (yoki `opencode`, `open-code`)
