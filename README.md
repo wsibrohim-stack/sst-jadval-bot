@@ -1,7 +1,9 @@
 # 📚 SST-101 — shaxsiy dars jadvali Telegram boti
 
 Shaxsiy foydalanish uchun bot: bugungi/ertangi dars jadvali, hafta kunlari
-tugmalari va har kuni **20:00** da ertangi jadval eslatmasi.
+tugmalari, fan + vazifa eslatmalari, AI intellekt, **yordamchi** (ob-havo,
+vazifalar, yozuvlar, kalkulyator, tarjimon), har kuni **06:30** da ertalabki
+xabar, **22:30** da ertangi jadval va **23:00** da to'liq kunlik hisobot.
 
 ---
 
@@ -62,6 +64,17 @@ Birinchi marta Telegramda botga **/start** yuboring — shunda bot egasini
 | `/reload` | `schedule.json` ni qayta o'qish |
 | `/eslatma` | Yangi eslatma (fan + vazifa) |
 | `/eslatmalar` | Faol eslatmalar ro'yxati (o'chirish bilan) |
+| `/digest` | Ertalabki xabar (`06:30`) ni ko'rish; `/digest on` / `off` |
+| `/hisobot` | Kunlik hisobot (`23:00`) ni ko'rish; `/hisobot on` / `off` |
+| `/weather [shahar]` | Ob-havo (wttr.in + Open-Meteo zaxira) |
+| `/time` | Hozirgi vaqt (Toshkent) |
+| `/quote` | Kunning iqtibosi |
+| `/todo [matn]`, `/done N`, `/del N` | Vazifalar ro'yxati, bajarildi, o'chirish |
+| `/note [matn]`, `/notes`, `/delnote N` | Yozuvlar |
+| `/calc ifoda` | Xavfsiz kalkulyator: `/calc (25+5)*3` |
+| `/translate til matn` | Tarjimon: `uz`, `en`, `ru` |
+| `/random [a b]` | Tasodifiy son |
+| `/assistant`, `/help` | Yordamchi markazi / barcha buyruqlar |
 | `/yangilandi` | «Dars jadvali yangilandi» — hammaga e'lon (rasm bilan) |
 | `/xabar <matn>` | Hammaga oddiy xabar yuborish |
 | `/users` | Foydalanuvchilar soni |
@@ -74,6 +87,15 @@ Asosiy menyu:
 ```
 [ 📅 Dars jadvali ]  [ 🔔 Eslatmalar ]
 [ ⏰ Hozirgi dars ]  [ 🧠 Intellekt ]
+[ 🧰 Yordamchi ]
+```
+
+`🧰 Yordamchi` bosilganda:
+```
+[ 🌤 Ob-havo ]    [ 🕐 Vaqt ]
+[ 📋 Vazifalar ]  [ 📝 Yozuvlar ]
+[ 💭 Iqtibos ]    [ 📊 Hisobot ]
+[ ❓ Yordam ]      [ ⬅️ Bosh menyu ]
 ```
 
 `📅 Dars jadvali` bosilganda kunlar menyusi chiqadi:
@@ -244,12 +266,68 @@ Bu jadval qaysi haftaga tegishli?
 - AI vision ulangan bo'lsa, hafta **avtomatik** aniqlanadi va o'tgan hafta
   bo'lsa darhol ogohlantiradi.
 
+## 4.4. 🧰 Yordamchi va avtomatik xabarlar
+
+**Yordamchi** — LEGEND AI imkoniyatlari shu botga birlashtirilgan:
+
+- **Ob-havo:** `/weather [shahar]` yoki «Ob-havo» tugmasi. Toshkent bo'yicha
+  standart; boshqa shahar: `/weather Samarqand`. Asosiy manba `wttr.in`,
+  u ishlamasa `open-meteo.com` zaxira. Hech qachon taxminiy/soxta ma'lumot
+  ko'rsatilmaydi — olinmasa, ogohlantirish chiqadi. `WEATHER_CITY`,
+  `WEATHER_ENABLED=0/1` bilan sozlanadi.
+- **Vaqt va iqtibos:** `/time`, `/quote`.
+- **Vazifalar:** `/todo matn` — qo'shish, `/todo` — ro'yxat (⬜/✅),
+  `/done N` — bajarilgan, `/del N` — o'chirish.
+- **Yozuvlar:** `/note matn`, `/notes`, `/delnote N`.
+- **Kalkulyator:** `/calc (25+5)*3` — faqat `+ - * / % ( ) ^`;
+  `ast` orqali xavfsiz hisoblanadi (kod bajarilmaydi).
+- **Tarjimon:** `/translate en Salom dunyo` — `uz`, `en`, `ru`. Oddiy
+  iboralar lug'atdan, qolgani AI orqali.
+- **Tasodifiy son:** `/random` yoki `/random 1 100`.
+- **AI konteksti:** AI endi foydalanuvchining faol eslatmalari, bajarilmagan
+  vazifalari va so'nggi yozuvlarini ham biladi.
+
+**Ertalabki xabar — har kuni `06:30` da** (`MORNING_TIME`), faqat shu vaqt
+atrofida uyg'oq bo'lsa yuboriladi. Tarkibi:
+
+1. Salomlashish + to'liq sana (kun, oy, yil, hafta kuni) + bayram (bo'lsa).
+2. Toshkent ob-havosi: hozirgi harorat, his qilinadigan harorat, kunduzgi
+   va tungi harorat, yomg'ir/qor/momaqaldiroq ehtimoli, namlik, shamol.
+3. **Bugungi dars jadvali — faqat dars bo'lsa** (vaqt, fan, xona, o'qituvchi);
+   dars bo'lmasa «dars yo'q» deb yoziladi.
+4. Bugun va ertaga topshiriladigan eslatmalar + bajarilmagan vazifalar.
+5. Agar Render kech uyg'onsa (masalan 06:50), xabar baribir yuboriladi —
+   `MORNING_CATCHUP_MINUTES` (standart 240 daqiqa, ya'ni 10:30 gacha).
+
+**To'liq kunlik hisobot — har kuni `23:00` da** (`FULL_REPORT_TIME`,
+uxlashdan oldin):
+
+- Ob-havo + ertangi kun ob-havosi;
+- bugungi darslar holati (✅ o'tdi / ▶️ davom etmoqda / ⏳ kutilmoqda);
+- bugun muddatli eslatmalar, yuborilgan slotlar soni, faol/kelgusi eslatmalar;
+- vazifalar: bajarilmaganlari, bugun bajarilganlari;
+- yozuvlar soni va so'nggi 3 tasi;
+- ertangi dars jadvali va eslatmalar;
+- EduPage sinxronizatsiyaning oxirgi holati;
+- uyqu rejimi eslatmasi.
+
+Obuna: `/digest` va `/hisobot` buyruqlari xabarni ko'rsatadi;
+`/digest on|off`, `/hisobot on|off` — yoqish/o'chirish. Standart bo'yicha
+faqat bot egasi oladi. Kuniga bir marta yuboriladi (qayta ishga tushishda
+takrorlanmaydi; holat `state.json` dagi `scheduled_last` da saqlanadi).
+Egatdan boshqa foydalanuvchilar ham `/digest on` yoki `/hisobot on` bilan
+obuna bo'lishi mumkin.
+
 ## 5. Kunlik eslatma mantiqi
 
+- Har kuni **06:30** (Toshkent) — **ertalabki xabar**: ob-havo + bugungi
+  jadval (dars bo'lsa) + bugun/ertaga topshiriladigan eslatmalar + vazifalar.
 - Har kuni **22:30** (Toshkent) — **ertangi** dars jadvali yuboriladi
   (uxlashdan oldin; `REMIND_TIME=22:30`).
 - **Yakshanba 22:30** — butun **yangi hafta** jadvali rasmi ham yuboriladi.
-- Vaqtni o'zgartirish: `.env` da `REMIND_TIME=19:30`.
+- Har kuni **23:00** (Toshkent) — **to'liq kunlik hisobot** (`FULL_REPORT_TIME`).
+- Vaqtni o'zgartirish: `.env` da `MORNING_TIME=07:00`, `REMIND_TIME=19:30`,
+  `FULL_REPORT_TIME=22:50`.
 
 ### 5.1. Bayramlar
 
@@ -362,6 +440,8 @@ python announce.py --text "Matn"        :: faqat matn
 tg_dars_bot/
 ├── bot.py            # bot kodi
 ├── ai.py             # AI provayderlar (Gemini + OpenRouter zaxira)
+├── assistant.py      # iqtiboslar, xavfsiz kalkulyator, tarjima lug'ati
+├── weather.py        # ob-havo (wttr.in + Open-Meteo zaxira)
 ├── edupage.py        # EduPage saytidan jadvalni avtomatik olish
 ├── security.py       # xavfsizlik: maxfiy so'rovlar, injection, LEGENDA, yashirish
 ├── week_image.py     # hafta jadvali rasm generatori
@@ -370,7 +450,7 @@ tg_dars_bot/
 ├── announce.py       # «yangilandi» e'lonini qo'lda yuborish
 ├── schedule.json     # dars jadvali (asosiy ma'lumot)
 ├── reminders.json    # eslatmalar (fan + vazifa)
-├── state.json        # owner_id, users ro'yxati
+├── state.json        # owner_id, users, vazifalar, yozuvlar, obunalar
 ├── week.png          # hafta jadvali rasmi (kesh)
 ├── incoming/         # egasi yuborgan rasmlar
 ├── bot.log           # loglar
@@ -419,8 +499,13 @@ Bot **Render.com**'da ishlaydi — notbuk o'chirilgan bo'lsa ham ishlayveradi:
 - **Uyqu rejimi (soat tejash):** `23:00–06:00` (Toshkent) bot uxlaydi —
   keepalive faqat `01:00–17:59 UTC` da ishlaydi. Shu tufayli oyiga
   ~**527 soat** sarflanadi (750 soatdan), zaxira katta.
-- **22:30** da (uxlashdan oldin) «🌙 Ertangi dars jadvali» xabari yuboriladi
-  (`REMIND_TIME`, `NIGHT_FROM`, `MORNING_FROM`).
+- **06:30** da ertalabki xabar, **22:30** da «🌙 Ertangi dars jadvali» xabari
+  va **23:00** da to'liq kunlik hisobot yuboriladi (`MORNING_TIME`,
+  `REMIND_TIME`, `FULL_REPORT_TIME`, `NIGHT_FROM`, `MORNING_FROM`).
+  Keepalive `22:55–23:00` da to'xtaydi, servis esa ~15 daqiqadan keyin
+  o'zi uxlaydi — shu sababli 23:00 hisobi baribir yetib boradi. Ertalab
+  servis kech uyg'onsa ham, `xabar-nazoratchisi` o'tkazib yuborilgan
+  ertalabki xabarni darhol yuboradi.
 - Tunda yozilgan xabarlar yo'qolmaydi: bot ertalab uyg'onganda ularga
   javob beradi (`drop_pending_updates=False`).
 - **Oy boshida** Render 750 soatni avtomatik qayta beradi — qo'lda hech narsa

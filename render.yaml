@@ -23,6 +23,14 @@ services:
         value: "900"
       - key: REMIND_TIME
         value: "22:30"
+      - key: MORNING_TIME
+        value: "06:30"
+      - key: FULL_REPORT_TIME
+        value: "23:00"
+      - key: WEATHER_CITY
+        value: Toshkent
+      - key: WEATHER_ENABLED
+        value: "1"
       - key: NIGHT_FROM
         value: "23:00"
       - key: MORNING_FROM
