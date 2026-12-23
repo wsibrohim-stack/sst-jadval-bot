@@ -13,7 +13,6 @@ import html
 import json
 import logging
 import os
-import random
 import re
 import sys
 import time
@@ -44,12 +43,10 @@ from telegram.ext import (
 
 from week_image import render_week_image
 import ai
-import assistant
 import cloud_store
 import edupage
 import holidays
 import security
-import weather
 
 # --------------------------------------------------------------------------
 # Sozlamalar
@@ -63,25 +60,9 @@ LAST_MTIME: float | None = None
 
 TZ = ZoneInfo(read_env("BOT_TZ", "Asia/Tashkent"))
 REMIND_TIME = read_env("REMIND_TIME", "22:30")
-MORNING_TIME = read_env("MORNING_TIME", "06:30")
-FULL_REPORT_TIME = read_env("FULL_REPORT_TIME", "23:00")
-# Agar servis kech uyg'onsa, xabar shu daqiqalar ichida baribir yuboriladi.
-try:
-    MORNING_CATCHUP_MINUTES = max(
-        0, int(read_env("MORNING_CATCHUP_MINUTES", "240") or "240"))
-except ValueError:
-    MORNING_CATCHUP_MINUTES = 240
-try:
-    REPORT_CATCHUP_MINUTES = max(
-        0, int(read_env("REPORT_CATCHUP_MINUTES", "50") or "50"))
-except ValueError:
-    REPORT_CATCHUP_MINUTES = 50
 # Uyqu rejimi (Render bepul soatlarni tejash): bu vaqtlarda bot uxlaydi.
 NIGHT_FROM = read_env("NIGHT_FROM", "23:00")
 MORNING_FROM = read_env("MORNING_FROM", "06:00")
-WEATHER_CITY = read_env("WEATHER_CITY", "Toshkent") or "Toshkent"
-WEATHER_ENABLED = (read_env("WEATHER_ENABLED", "1") or "1").lower() not in (
-    "0", "false", "no", "off")
 MAX_LEN = 3800
 
 DAYS = ["dushanba", "seshanba", "chorshanba", "payshanba", "juma", "shanba", "yakshanba"]
@@ -211,101 +192,6 @@ async def broadcast(context: ContextTypes.DEFAULT_TYPE, text: str,
     return sent
 
 
-# ---- yordamchi ma'lumotlari (vazifalar, yozuvlar, obunalar) --------------
-def _chat_key(chat_id: int) -> str:
-    return str(chat_id)
-
-
-def _subscribers(state_key: str) -> list[int]:
-    """Obunachilar ro'yxati; hali sozlanmagan bo'lsa — faqat egasi."""
-    state = load_state()
-    raw = state.get(state_key)
-    if isinstance(raw, list):
-        out: list[int] = []
-        for item in raw:
-            try:
-                cid = int(item)
-            except (TypeError, ValueError):
-                continue
-            if cid not in out:
-                out.append(cid)
-        return out
-    oid = owner_id()
-    return [oid] if oid else []
-
-
-def _is_subscribed(state_key: str, chat_id: int) -> bool:
-    return chat_id in _subscribers(state_key)
-
-
-def _set_subscription(state_key: str, chat_id: int,
-                      enabled: bool) -> list[int]:
-    state = load_state()
-    raw = state.get(state_key)
-    if isinstance(raw, list):
-        current: list[int] = []
-        for item in raw:
-            try:
-                cid = int(item)
-            except (TypeError, ValueError):
-                continue
-            if cid not in current:
-                current.append(cid)
-    else:
-        oid = env_owner_id() or state.get("owner_id")
-        current = [oid] if oid else []
-    if enabled:
-        if chat_id not in current:
-            current.append(chat_id)
-    else:
-        current = [cid for cid in current if cid != chat_id]
-    state[state_key] = current
-    save_state(state)
-    return current
-
-
-def _todo_items(chat_id: int) -> list[dict]:
-    state = load_state()
-    bucket = state.get("todos")
-    if not isinstance(bucket, dict):
-        return []
-    items = bucket.get(_chat_key(chat_id))
-    if not isinstance(items, list):
-        return []
-    return [it for it in items if isinstance(it, dict)]
-
-
-def _save_todos(chat_id: int, items: list[dict]) -> None:
-    state = load_state()
-    bucket = state.get("todos")
-    if not isinstance(bucket, dict):
-        bucket = {}
-        state["todos"] = bucket
-    bucket[_chat_key(chat_id)] = items
-    save_state(state)
-
-
-def _note_items(chat_id: int) -> list[dict]:
-    state = load_state()
-    bucket = state.get("notes")
-    if not isinstance(bucket, dict):
-        return []
-    items = bucket.get(_chat_key(chat_id))
-    if not isinstance(items, list):
-        return []
-    return [it for it in items if isinstance(it, dict)]
-
-
-def _save_notes(chat_id: int, items: list[dict]) -> None:
-    state = load_state()
-    bucket = state.get("notes")
-    if not isinstance(bucket, dict):
-        bucket = {}
-        state["notes"] = bucket
-    bucket[_chat_key(chat_id)] = items
-    save_state(state)
-
-
 # --------------------------------------------------------------------------
 # Klaviaturalar — pastdagi (reply) tugmalar
 # --------------------------------------------------------------------------
@@ -314,26 +200,10 @@ def kb_main() -> ReplyKeyboardMarkup:
         [
             [KeyboardButton("📅 Dars jadvali"), KeyboardButton("🔔 Eslatmalar")],
             [KeyboardButton("⏰ Hozirgi dars"), KeyboardButton("🧠 Intellekt")],
-            [KeyboardButton("🧰 Yordamchi")],
         ],
         resize_keyboard=True,
         is_persistent=True,
         input_field_placeholder="Kunni tanlang yoki savol yozing…",
-    )
-
-
-def kb_assistant() -> ReplyKeyboardMarkup:
-    """Yordamchi bo'limi uchun pastdagi tugmalar."""
-    return ReplyKeyboardMarkup(
-        [
-            [KeyboardButton("🌤 Ob-havo"), KeyboardButton("🕐 Vaqt")],
-            [KeyboardButton("📋 Vazifalar"), KeyboardButton("📝 Yozuvlar")],
-            [KeyboardButton("💭 Iqtibos"), KeyboardButton("📊 Hisobot")],
-            [KeyboardButton("❓ Yordam"), KeyboardButton("⬅️ Bosh menyu")],
-        ],
-        resize_keyboard=True,
-        is_persistent=True,
-        input_field_placeholder="Yordamchi buyrug'ini tanlang…",
     )
 
 
@@ -390,31 +260,6 @@ def e(text) -> str:
 
 def fmt_date(d: date) -> str:
     return f"{d.day}-{MONTHS[d.month - 1]}"
-
-
-def fmt_date_full(d: date) -> str:
-    return f"{d.day}-{MONTHS[d.month - 1]} {d.year}, {DAYS[d.weekday()]}"
-
-
-def fmt_iso_uz(value: str) -> str:
-    """ISO vaqtni «22-dekabr 2026, seshanba 14:05» ko'rinishida qaytaradi."""
-    try:
-        dt = datetime.fromisoformat(str(value))
-        if dt.tzinfo is not None:
-            dt = dt.astimezone(TZ)
-        return f"{fmt_date_full(dt.date())} {dt:%H:%M}"
-    except (TypeError, ValueError):
-        return ""
-
-
-def _name_for(chat_id: int) -> str:
-    state = load_state()
-    names = state.get("names")
-    if isinstance(names, dict):
-        name = str(names.get(_chat_key(chat_id)) or "").strip()
-        if name:
-            return name
-    return "do'stim"
 
 
 def _minutes(hhmm: str) -> int | None:
@@ -626,15 +471,10 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
              "Eslatma oldingi kuni 3 mahal va topshirish kuni ertalab beriladi "
              f"(<code>{', '.join(REMIND_TIMES)}</code>; "
              f"topshirish kuni <code>{DUE_REMIND_TIME}</code>).\n\n"
-             "🧠 <b>Intellekt</b> — istalgan savolingizga AI javob beradi.\n"
-             "🧰 <b>Yordamchi</b> — ob-havo, vazifalar, yozuvlar, kalkulyator, tarjimon.\n\n"
-             f"🌅 Har kuni <b>{MORNING_TIME}</b> da ertalabki xabar "
-             "(ob-havo + jadval + vazifalar).\n"
-             f"📊 Har kuni <b>{FULL_REPORT_TIME}</b> da to'liq kunlik hisobot.\n"
+             "🧠 <b>Intellekt</b> — istalgan savolingizga AI javob beradi.\n\n"
              f"⏰ Har kuni <b>{REMIND_TIME}</b> da ertangi jadval eslatiladi.\n"
              f"🌙 <b>{NIGHT_FROM}–{MORNING_FROM}</b> — bot uxlaydi "
-             "(tunda yozgan xabaringizga ertalab javob beriladi).\n\n"
-             "Barcha buyruqlar: /help")
+             "(tunda yozgan xabaringizga ertalab javob beriladi).")
 
     await send_rich(update.message, text, kb_main())
 
@@ -727,14 +567,11 @@ async def watch_schedule(context: ContextTypes.DEFAULT_TYPE):
 SYNC_LOCK = asyncio.Lock()
 SYNC_NOTIFY_DAYS_LIMIT = 3
 SYNC_LAST_ERROR = {"text": "", "at": 0.0}
-# Kunlik hisobot uchun oxirgi sinxronizatsiya holati (xotirada).
-SYNC_STATUS: dict[str, object] = {"at": None, "ok": None, "error": ""}
 
 
 def _sync_error(exc: Exception) -> None:
     now = time.time()
     text = str(exc)
-    SYNC_STATUS.update(at=datetime.now(TZ), ok=False, error=text[:300])
     if text != SYNC_LAST_ERROR["text"] or now - SYNC_LAST_ERROR["at"] > 1800:
         log.warning("EduPage sinxronizatsiya xatosi: %s", text[:300])
         SYNC_LAST_ERROR["text"] = text
@@ -744,7 +581,6 @@ def _sync_error(exc: Exception) -> None:
 def _sync_ok() -> None:
     SYNC_LAST_ERROR["text"] = ""
     SYNC_LAST_ERROR["at"] = 0.0
-    SYNC_STATUS.update(at=datetime.now(TZ), ok=True, error="")
 
 
 def _lesson_line(item: dict) -> str:
@@ -1093,353 +929,6 @@ async def cmd_test(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 # --------------------------------------------------------------------------
-# YORDAMCHI — ob-havo, vaqt, vazifalar, yozuvlar, kalkulyator, tarjimon
-# --------------------------------------------------------------------------
-async def cmd_assistant(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    text = (f"🧰 <b>Yordamchi</b>\n{LINE}\n\n"
-            "Ob-havo, vaqt, vazifalar, yozuvlar, iqtibos, hisobot va boshqa "
-            "yordamchi buyruqlar shu yerda.\n\n"
-            "Pastdagi tugmalardan foydalaning yoki buyruq yozing.\n"
-            "To'liq ro'yxat: /help")
-    await send_rich(update.message, text, kb_assistant())
-
-
-async def cmd_help(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    text = (
-        f"❓ <b>Yordam — buyruqlar</b>\n{LINE}\n\n"
-        "📅 <b>Dars jadvali</b>\n"
-        "/bugun — bugungi jadval\n"
-        "/ertaga — ertangi jadval\n"
-        "/hafta yoki /rasm — hafta jadvali rasmda\n"
-        "/hozir — hozirgi yoki keyingi dars\n\n"
-        "🔔 <b>Eslatmalar (fan + topshiriq)</b>\n"
-        "/eslatma — yangi eslatma qo'shish\n"
-        "/eslatmalar — faol eslatmalar ro'yxati\n"
-        f"<i>Eslatmalar oldingi kuni {', '.join(REMIND_TIMES)} da va "
-        f"topshirish kuni {DUE_REMIND_TIME} da yuboriladi.</i>\n\n"
-        "🧰 <b>Yordamchi</b>\n"
-        "/weather [shahar] — ob-havo (masalan: /weather Samarqand)\n"
-        "/time — hozirgi vaqt\n"
-        "/quote — kunlik iqtibos\n"
-        "/todo [matn] — vazifalar ro'yxati / yangi vazifa\n"
-        "/done N — N-vazifani bajarilgan deb belgilash\n"
-        "/del N — N-vazifani o'chirish\n"
-        "/note [matn] — yozuv qo'shish, /notes — barcha yozuvlar\n"
-        "/delnote N — N-yozuvni o'chirish\n"
-        "/calc ifoda — kalkulyator (masalan: <code>/calc (25+5)*3</code>)\n"
-        "/translate til matn — tarjimon (uz / en / ru)\n"
-        "/random [a b] — tasodifiy son\n\n"
-        "🧠 <b>Intellekt</b>\n"
-        "/ai — AI savol-javob; shunchaki savol yozsangiz ham bo'ladi.\n\n"
-        "📨 <b>Avtomatik xabarlar</b>\n"
-        f"/digest — ertalabki xabar (<b>{MORNING_TIME}</b>) ni ko'rish; "
-        "<code>/digest on</code> yoki <code>/digest off</code>\n"
-        f"/hisobot — kunlik hisobot (<b>{FULL_REPORT_TIME}</b>) ni ko'rish; "
-        "<code>/hisobot on</code> yoki <code>/hisobot off</code>\n"
-        f"⏰ Har kuni <b>{REMIND_TIME}</b> da ertangi jadval eslatiladi.\n\n"
-        f"🌙 <b>Uyqu rejimi:</b> {NIGHT_FROM}–{MORNING_FROM} (Toshkent). "
-        "Tunda yozilgan xabarlarga ertalab javob beriladi."
-    )
-    await send_rich(update.message, text, kb_main())
-
-
-async def _weather_reply(message, city: str | None = None) -> None:
-    city = (city or WEATHER_CITY).strip() or WEATHER_CITY
-    try:
-        await message.chat.send_action("typing")
-    except Exception:  # noqa: BLE001
-        pass
-    if not WEATHER_ENABLED:
-        text = "⚠️ Ob-havo bo'limi hozircha o'chirilgan."
-    else:
-        data = await weather.fetch_weather(city)
-        text = weather.format_weather_details(data, city)
-    await send_rich(message, text, kb_assistant())
-
-
-async def cmd_weather(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    city = " ".join(context.args or []).strip() or WEATHER_CITY
-    await _weather_reply(update.message, city)
-
-
-async def cmd_time(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    now = datetime.now(TZ)
-    text = (f"🕐 <b>Hozirgi vaqt</b>\n{LINE}\n\n"
-            f"📅 {fmt_date_full(now.date())}\n"
-            f"⏰ <b>{now:%H:%M:%S}</b>\n\n"
-            f"🌍 Vaqt zonasi: <code>{e(TZ.key)}</code>")
-    await send_rich(update.message, text, kb_assistant())
-
-
-async def cmd_quote(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    q = assistant.random_quote()
-    text = (f"💭 <b>Kunlik iqtibos</b>\n{LINE}\n\n"
-            f"«{e(q['text'])}»\n\n— <i>{e(q['author'])}</i>")
-    await send_rich(update.message, text, kb_assistant())
-
-
-def _arg_index(context: ContextTypes.DEFAULT_TYPE) -> int | None:
-    args = context.args or []
-    if len(args) != 1:
-        return None
-    try:
-        return int(args[0])
-    except (TypeError, ValueError):
-        return None
-
-
-async def cmd_todo(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    chat_id = update.effective_chat.id
-    task_text = " ".join(context.args or []).strip()
-    if task_text:
-        items = _todo_items(chat_id)
-        items.append({
-            "text": task_text[:500],
-            "done": False,
-            "created": datetime.now(TZ).isoformat(timespec="seconds"),
-            "done_at": None,
-        })
-        _save_todos(chat_id, items)
-        await send_rich(
-            update.message,
-            f"✅ <b>Vazifa qo'shildi!</b>\n\n📝 {e(task_text[:500])}\n\n"
-            "Barcha vazifalar: /todo",
-            kb_assistant())
-        return
-
-    items = _todo_items(chat_id)
-    if not items:
-        text = (f"📋 <b>Vazifalar ro'yxati</b>\n{LINE}\n\n"
-                "Hozircha vazifalar yo'q.\n\n"
-                "Qo'shish uchun: <code>/todo vazifa matni</code>")
-    else:
-        lines = [f"📋 <b>Vazifalar ro'yxati ({len(items)} ta):</b>", ""]
-        for i, item in enumerate(items, 1):
-            mark = "✅" if item.get("done") else "⬜"
-            lines.append(f"{mark} <b>{i}.</b> {e(item.get('text', ''))}")
-        pending = sum(1 for it in items if not it.get("done"))
-        lines += [
-            "",
-            f"⬜ Bajarilmagan: <b>{pending} ta</b> · "
-            f"✅ Bajarilgan: <b>{len(items) - pending} ta</b>",
-            "",
-            "✏️ Yangi vazifa: <code>/todo matn</code>",
-            "✅ Bajarildi: <code>/done N</code> · "
-            "🗑 O'chirish: <code>/del N</code>",
-        ]
-        text = "\n".join(lines)
-    await send_rich(update.message, text, kb_assistant())
-
-
-async def cmd_done(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    chat_id = update.effective_chat.id
-    items = _todo_items(chat_id)
-    idx = _arg_index(context)
-    if idx is None or idx < 1 or idx > len(items):
-        await send_rich(update.message,
-                        "❌ Vazifa raqamini to'g'ri kiriting. Ro'yxat: /todo",
-                        kb_assistant())
-        return
-    item = items[idx - 1]
-    if item.get("done"):
-        await send_rich(update.message,
-                        f"ℹ️ Bu vazifa allaqachon bajarilgan: "
-                        f"<b>{e(item.get('text', ''))}</b>",
-                        kb_assistant())
-        return
-    item["done"] = True
-    item["done_at"] = datetime.now(TZ).isoformat(timespec="seconds")
-    _save_todos(chat_id, items)
-    await send_rich(update.message,
-                    f"✅ Bajarildi: <b>{e(item.get('text', ''))}</b>",
-                    kb_assistant())
-
-
-async def cmd_del(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    chat_id = update.effective_chat.id
-    items = _todo_items(chat_id)
-    idx = _arg_index(context)
-    if idx is None or idx < 1 or idx > len(items):
-        await send_rich(update.message,
-                        "❌ Vazifa raqamini to'g'ri kiriting. Ro'yxat: /todo",
-                        kb_assistant())
-        return
-    removed = items.pop(idx - 1)
-    _save_todos(chat_id, items)
-    await send_rich(update.message,
-                    f"🗑 O'chirildi: <b>{e(removed.get('text', ''))}</b>",
-                    kb_assistant())
-
-
-async def cmd_note(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    chat_id = update.effective_chat.id
-    note_text = " ".join(context.args or []).strip()
-    if not note_text:
-        text = (f"📝 <b>Yozuv qo'shish</b>\n{LINE}\n\n"
-                "Yozuv matnini buyruq bilan birga yozing:\n"
-                "<code>/note matn</code>\n\n"
-                "<i>Masalan: <code>/note Ertaga kitobni olib kelish</code></i>\n"
-                "Barcha yozuvlar: /notes")
-        await send_rich(update.message, text, kb_assistant())
-        return
-    now = datetime.now(TZ)
-    items = _note_items(chat_id)
-    items.append({
-        "text": note_text[:1000],
-        "created": now.isoformat(timespec="seconds"),
-    })
-    _save_notes(chat_id, items)
-    await send_rich(
-        update.message,
-        f"✅ <b>Yozuv saqlandi!</b>\n\n📝 {e(note_text[:1000])}\n"
-        f"📅 {fmt_iso_uz(now.isoformat(timespec='seconds'))}",
-        kb_assistant())
-
-
-async def cmd_notes(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    chat_id = update.effective_chat.id
-    items = _note_items(chat_id)
-    if not items:
-        text = ("📝 <b>Yozuvlar</b>\n\n"
-                "Hozircha yozuvlar yo'q. Qo'shish: <code>/note matn</code>")
-    else:
-        lines = [f"📝 <b>Barcha yozuvlar ({len(items)} ta):</b>", ""]
-        for i, item in enumerate(items, 1):
-            created = fmt_iso_uz(str(item.get("created", "")))
-            lines.append(f"<b>{i}.</b> {e(item.get('text', ''))}")
-            if created:
-                lines.append(f"    📅 <i>{created}</i>")
-        lines += ["", "🗑 O'chirish: <code>/delnote N</code>"]
-        text = "\n".join(lines)
-    await send_rich(update.message, text, kb_assistant())
-
-
-async def cmd_delnote(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    chat_id = update.effective_chat.id
-    items = _note_items(chat_id)
-    idx = _arg_index(context)
-    if idx is None or idx < 1 or idx > len(items):
-        await send_rich(update.message,
-                        "❌ Yozuv raqamini to'g'ri kiriting. Ro'yxat: /notes",
-                        kb_assistant())
-        return
-    removed = items.pop(idx - 1)
-    _save_notes(chat_id, items)
-    await send_rich(update.message,
-                    f"🗑 O'chirildi: <b>{e(removed.get('text', ''))}</b>",
-                    kb_assistant())
-
-
-async def cmd_calc(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    expr = " ".join(context.args or []).strip()
-    if not expr:
-        text = (f"🧮 <b>Kalkulyator</b>\n{LINE}\n\n"
-                "Ifodani buyruq bilan yozing:\n"
-                "<code>/calc (25+5)*3</code>\n\n"
-                "<i>Amallar: + − * / % ( ) va daraja ^</i>")
-        await send_rich(update.message, text, kb_assistant())
-        return
-    try:
-        result = assistant.evaluate_expression(expr)
-    except ValueError as exc:
-        await send_rich(update.message,
-                        f"❌ Xato: {e(str(exc))}.",
-                        kb_assistant())
-        return
-    await send_rich(
-        update.message,
-        f"🧮 <b>Hisoblash natijasi</b>\n{LINE}\n\n"
-        f"<code>{e(expr)}</code> = <b>{e(result)}</b>",
-        kb_assistant())
-
-
-async def cmd_translate(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    args = context.args or []
-    usage = (f"🌍 <b>Tarjimon</b>\n{LINE}\n\n"
-             "Foydalanish: <code>/translate til matn</code>\n\n"
-             "Til kodlari:\n"
-             "• <code>uz</code> — O'zbekcha\n"
-             "• <code>en</code> — Inglizcha\n"
-             "• <code>ru</code> — Ruscha\n\n"
-             "<i>Masalan: <code>/translate en Salom dunyo</code></i>")
-    if len(args) < 2:
-        await send_rich(update.message, usage, kb_assistant())
-        return
-    lang = assistant.normalize_lang(args[0])
-    if not lang:
-        await send_rich(update.message,
-                        "⚠️ Tilni tushunmadim. <code>uz</code>, <code>en</code> "
-                        "yoki <code>ru</code> dan foydalaning.",
-                        kb_assistant())
-        return
-    source = " ".join(args[1:]).strip()[:2000]
-    if not source:
-        await send_rich(update.message, usage, kb_assistant())
-        return
-
-    result = assistant.translate_phrase(source, lang)
-    if result is None:
-        if not ai.enabled():
-            await send_rich(
-                update.message,
-                "⚠️ AI ulanmagan — hozircha faqat oddiy iboralar "
-                "(salom, rahmat, xayr va h.k.) tarjima qilinadi.",
-                kb_assistant())
-            return
-        try:
-            await update.message.chat.send_action("typing")
-            result = await ai.ask(
-                f"Quyidagi matnni {assistant.LANG_NAMES[lang]} tiliga "
-                f"tarjima qiling:\n\n{source}",
-                system=("Siz professional tarjimonsiz. Faqat tarjima natijasini "
-                        "yozing, izoh yoki qo'shimcha so'z qo'shmang."))
-        except Exception as exc:  # noqa: BLE001
-            log.warning("Tarjima xatosi: %s", security.safe_error(exc))
-            await send_rich(update.message,
-                            "⚠️ Tarjima qilib bo'lmadi. Birozdan keyin "
-                            "qayta urinib ko'ring.",
-                            kb_assistant())
-            return
-        result = _plain_ai(result or "")
-        result = security.redact_secrets(result)
-    if not result:
-        await send_rich(update.message, "🤷 Tarjima bo'sh chiqdi.",
-                        kb_assistant())
-        return
-    text = (f"🌍 <b>Tarjima ({assistant.LANG_NAMES[lang]})</b>\n{LINE}\n\n"
-            f"{e(result)}")
-    await send_rich(update.message, text, kb_assistant())
-
-
-async def cmd_random(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    args = context.args or []
-    if not args:
-        low, high = 1, 100
-    elif len(args) == 2:
-        try:
-            low, high = int(args[0]), int(args[1])
-        except (TypeError, ValueError):
-            await send_rich(
-                update.message,
-                "Foydalanish: <code>/random</code> yoki <code>/random 1 100</code>",
-                kb_assistant())
-            return
-        if low > high:
-            low, high = high, low
-    else:
-        await send_rich(
-            update.message,
-            "Foydalanish: <code>/random</code> yoki <code>/random 1 100</code>",
-            kb_assistant())
-        return
-    value = random.randint(low, high)
-    await send_rich(
-        update.message,
-        f"🎲 Tasodifiy son: <b>{value}</b>\n<i>Oraliq: {low}–{high}</i>",
-        kb_assistant())
-
-
-# --------------------------------------------------------------------------
 # INTELLEKT — AI savol-javob
 # --------------------------------------------------------------------------
 AI_NO_KEY = (
@@ -1455,198 +944,7 @@ AI_NO_KEY = (
 )
 
 
-def _assistant_context_lines(chat_id: int | None) -> list[str]:
-    """AI promptiga foydalanuvchining eslatma, vazifa va yozuvlarini qo'shadi."""
-    if not chat_id:
-        return []
-    out: list[str] = []
-    try:
-        active = [
-            r for r in load_reminders()
-            if not r.get("done") and str(r.get("chat_id")) == str(chat_id)
-        ]
-        active.sort(key=lambda r: str(r.get("due", "")))
-        if active:
-            out.append("Faol eslatmalar:")
-            for r in active[:10]:
-                out.append(f"- {r.get('due', '')} | {r.get('subject', '')} | "
-                           f"{r.get('task', '')}")
-            if len(active) > 10:
-                out.append(f"- ... yana {len(active) - 10} ta")
-    except Exception:  # noqa: BLE001
-        pass
-    try:
-        pending = [t for t in _todo_items(chat_id) if not t.get("done")]
-        if pending:
-            out.append("Bajarilmagan vazifalar:")
-            for i, t in enumerate(pending[:15], 1):
-                out.append(f"{i}. {t.get('text', '')}")
-            if len(pending) > 15:
-                out.append(f"... yana {len(pending) - 15} ta")
-    except Exception:  # noqa: BLE001
-        pass
-    try:
-        notes_list = _note_items(chat_id)
-        if notes_list:
-            out.append("So'nggi yozuvlar:")
-            for item in notes_list[-5:]:
-                text = str(item.get("text", "")).replace("\n", " ")
-                out.append(f"- {text[:200]}")
-    except Exception:  # noqa: BLE001
-        pass
-    return out
-
-
-_RE_SCHED_TOPIC = re.compile(
-    r"(?:^|\s)(?:dars\w*|jadval\w*|raspisan\w*|schedule|timetable|"
-    r"lesson\w*|class(?:es)?|paralar?|xona\w*|qituvchi\w*|"
-    r"жадвал\w*|расписан\w*|урок\w*|занят\w*|пар[аы]|предмет\w*)(?=\s|$)"
-)
-_RE_OTHER_DAY_Q = re.compile(
-    r"(?:^|\s)(?:qaysi\s+kun\w*|necha\s+kun\w*|boshqa\s+kun\w*|kunlar\w*)(?=\s|$)"
-)
-
-
-def _schedule_scope(question: str | None) -> tuple[str, object]:
-    """Savolga qarab jadval kontekstini tanlaydi.
-
-    Qaytaradi: ("none", None) — jadval kerak emas;
-               ("week", None) — butun haftalik jadval;
-               ("weekday", idx) — haftaning aniq kuni;
-               ("days", {...}) — bugun / ertaga / indin kabi kunlar.
-    """
-    if question is None:
-        return "week", None
-    norm = normalize(question)
-    if not norm:
-        return "week", None
-
-    has_tomorrow = bool(_RE_TOMORROW.search(norm))
-    has_today = bool(_RE_TODAY.search(norm))
-    has_in2 = bool(_RE_IN2.search(norm))
-    has_now = bool(_RE_NOW.search(norm))
-    has_week = bool(_RE_WEEK.search(norm))
-    weekday_idx = next(
-        (i for i, rx in _DAY_RE_LIST if rx.search(norm)), None)
-    has_topic = bool(
-        has_tomorrow or has_today or has_in2 or has_now or has_week
-        or weekday_idx is not None
-        or _STRONG_SCHEDULE_RE.search(norm)
-        or _WEAK_SCHEDULE_RE.search(norm)
-        or _RE_SCHED_TOPIC.search(norm)
-        or _RE_OTHER_DAY_Q.search(norm)
-    )
-    if not has_topic:
-        return "none", None
-
-    if has_tomorrow or has_today or has_in2 or has_now:
-        if weekday_idx is not None and not (has_tomorrow or has_today or has_in2):
-            return "weekday", weekday_idx
-        return "days", {
-            "today": has_today,
-            "tomorrow": has_tomorrow,
-            "in2": has_in2,
-            "now": has_now,
-            "weekday": weekday_idx,
-        }
-    if weekday_idx is not None:
-        return "weekday", weekday_idx
-    return "week", None
-
-
-def _day_lesson_lines(d: date, sched: dict) -> list[str]:
-    if d.weekday() == 6:
-        return ["- Dars yo'q (yakshanba — dam olish kuni)."]
-    items = sched.get("days", {}).get(DAYS[d.weekday()], []) or []
-    if not items:
-        return ["- Dars yo'q."]
-    out: list[str] = []
-    for it in items:
-        row = (f"- {it.get('start', '')}-{it.get('end', '')} "
-               f"{it.get('subject', '')}")
-        if it.get("room"):
-            row += f" ({it['room']})"
-        if it.get("teacher"):
-            row += f", {it['teacher']}"
-        out.append(row)
-    return out
-
-
-def _schedule_day_block(label: str, d: date, sched: dict) -> list[str]:
-    meta = sched.get("meta", {})
-    group = f" ({meta['group']})" if meta.get("group") else ""
-    lines = [f"{label} ({fmt_date_full(d)}) dars jadvali{group}:"]
-    lines.extend(_day_lesson_lines(d, sched))
-    return lines
-
-
-def _schedule_context_lines(chat_id: int | None, question: str | None,
-                            sched: dict) -> list[str]:
-    """AI promptiga jadvaldan faqat savolga kerakli qismini qo'shadi.
-
-    «Ertaga qanday darslarim bor?» → faqat ertangi kunning jadvali (SST
-    jadvalidan). Hafta/jadval so'ralsa — butun hafta. Boshqa savollarda
-    jadval umuman qo'shilmaydi (token tejaladi).
-    """
-    kind, payload = _schedule_scope(question)
-    if kind == "none":
-        return []
-
-    today = datetime.now(TZ).date()
-    meta = sched.get("meta", {})
-    group = f" ({meta['group']})" if meta.get("group") else ""
-
-    if kind == "week":
-        lines = [f"Talabaning haftalik dars jadvali (eng so'nggi holat){group}:"]
-        for idx in range(6):
-            items = sched.get("days", {}).get(DAYS[idx], []) or []
-            if not items:
-                lines.append(f"- {DAYS_TITLE[idx]}: dars yo'q")
-                continue
-            parts = [
-                f"{it.get('start', '')}-{it.get('end', '')} "
-                f"{it.get('subject', '')}"
-                f"{' (' + str(it['room']) + ')' if it.get('room') else ''}"
-                for it in items
-            ]
-            lines.append(f"- {DAYS_TITLE[idx]}: " + "; ".join(parts))
-        return lines
-
-    if kind == "weekday":
-        idx = int(payload)
-        target = today + timedelta(days=(idx - today.weekday()) % 7)
-        return _schedule_day_block(DAYS_TITLE[idx].capitalize(), target, sched)
-
-    flags = payload if isinstance(payload, dict) else {}
-    lines: list[str] = []
-    seen: set[date] = set()
-
-    def add(label: str, d: date) -> None:
-        if d in seen:
-            return
-        seen.add(d)
-        if lines:
-            lines.append("")
-        lines.extend(_schedule_day_block(label, d, sched))
-
-    if flags.get("now"):
-        add("Hozirgi kun", today)
-    if flags.get("today"):
-        add("Bugun", today)
-    if flags.get("tomorrow"):
-        add("Ertaga", today + timedelta(days=1))
-    if flags.get("in2"):
-        add("Indin", today + timedelta(days=2))
-    wd = flags.get("weekday")
-    if wd is not None:
-        idx = int(wd)
-        add(DAYS_TITLE[idx].capitalize(),
-            today + timedelta(days=(idx - today.weekday()) % 7))
-    return lines
-
-
-def ai_system_prompt(chat_id: int | None = None,
-                     question: str | None = None) -> str:
+def ai_system_prompt() -> str:
     today = datetime.now(TZ).date()
     sched = load_schedule()
     meta = sched.get("meta", {})
@@ -1684,26 +982,20 @@ def ai_system_prompt(chat_id: int | None = None,
     if meta.get("updated_at"):
         lines.append(f"Jadval oxirgi yangilangan: {meta['updated_at']}.")
 
-    sched_lines = _schedule_context_lines(chat_id, question, sched)
     lines.append("")
-    if sched_lines:
-        lines.extend(sched_lines)
-    else:
-        lines.append("Dars jadvali ma'lumotlari bu savolga qo'shilmadi. Agar "
-                     "foydalanuvchi dars jadvali yoki kunlar haqida so'rasa, "
-                     "aniq javob uchun /bugun yoki /ertaga buyrug'ini "
-                     "ishlatishni taklif qil.")
-
-    ctx = _assistant_context_lines(chat_id)
-    if ctx:
-        lines.append("")
-        lines.append("Foydalanuvchining shaxsiy ma'lumotlari (so'rasa shundan foydalan):")
-        lines.extend(ctx)
+    lines.append("Talabaning haftalik dars jadvali (eng so'nggi holat):")
+    for idx in range(6):
+        items = sched.get("days", {}).get(DAYS[idx], []) or []
+        if not items:
+            lines.append(f"- {DAYS_TITLE[idx]}: dars yo'q")
+            continue
+        parts = [f"{it.get('start','')}-{it.get('end','')} {it.get('subject','')}"
+                 f"{' (' + str(it['room']) + ')' if it.get('room') else ''}"
+                 for it in items]
+        lines.append(f"- {DAYS_TITLE[idx]}: " + "; ".join(parts))
 
     lines.append("")
-    if sched_lines:
-        lines.append("Jadval bo'yicha savol bersa — yuqoridagi jadval "
-                     "ma'lumotidan (SST jadvalidan) foydalan.")
+    lines.append("Jadval bo'yicha savol bersa — shu ma'lumotdan foydalan.")
     lines.append("Bilmasang — taxmin qilma, aniq ayt.")
     return "\n".join(lines)
 
@@ -1718,13 +1010,9 @@ async def cmd_ai(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
         "🧠 <b>Intellekt</b>\n"
         f"{LINE}\n\n"
-        "Endi istalgan savolingizni yozing — javob beraman.\n"
-        "Ertangi kun haqida so'rasangiz — dars jadvalini SST jadvalidan "
-        "olib, aytib beraman.\n"
-        "Eslatmalar, vazifalar va yozuvlaringizni ham bilaman.\n\n"
+        "Endi istalgan savolingizni yozing — javob beraman.\n\n"
         "<i>Masalan:</i>\n"
         "• «Ertaga qaysi darslarim bor?»\n"
-        "• «Bugun qanday vazifalarim bor?»\n"
         "• «Amaliy matematikadan nima o'rganishim kerak?»\n"
         "• «Referat mavzusi taklif qil»",
         parse_mode=ParseMode.HTML, reply_markup=kb_main())
@@ -1740,10 +1028,9 @@ def _plain_ai(text: str) -> str:
 OPEN_CODE_RE = re.compile(r"^\s*open[\s\-]*code\b[\s,:;\-–—]*", re.IGNORECASE)
 
 
-def opencode_system_prompt(chat_id: int | None = None,
-                           question: str | None = None) -> str:
+def opencode_system_prompt() -> str:
     """«open code» murojaati uchun umumiy yordamchi prompti (jadvalni ham biladi)."""
-    base = ai_system_prompt(chat_id, question).replace(
+    base = ai_system_prompt().replace(
         "Sen SST-101 guruhi talabasining shaxsiy o'quv yordamchisisan.",
         "Sen OpenCode — foydalanuvchining shaxsiy AI yordamchisisan. "
         "Foydalanuvchi sizga «open code» deb murojaat qildi.",
@@ -1825,11 +1112,7 @@ async def ai_answer(update: Update, context: ContextTypes.DEFAULT_TYPE,
         pass
 
     try:
-        chat_id = getattr(update.effective_chat, "id", None)
-        answer = await ai.ask(
-            question,
-            system=system or ai_system_prompt(chat_id, question),
-            history=history)
+        answer = await ai.ask(question, system=system or ai_system_prompt(), history=history)
     except Exception as exc:  # noqa: BLE001
         log.warning("AI xatosi: %s", security.safe_error(exc))
         await update.message.reply_text(
@@ -1887,9 +1170,9 @@ _DAY_RE_LIST = [
     (5, re.compile(r"(?:^|\s)(?:shanba|шанба|суббот\w*)(?=\s|$)")),
     (6, re.compile(r"(?:^|\s)(?:yakshanba|якшанба|воскресен\w*)(?=\s|$)")),
 ]
-_RE_TODAY = re.compile(r"(?:^|\s)(?:bugun\w*|bu\s+kun\w*|today|сегодня|бугун\w*)(?=\s|$)")
-_RE_TOMORROW = re.compile(r"(?:^|\s)(?:ertaga\w*|ertangi\w*|tomorrow|завтра\w*|эртага\w*)(?=\s|$)")
-_RE_IN2 = re.compile(r"(?:^|\s)(?:indin\w*|in\s+2|послезавтра)(?=\s|$)")
+_RE_TODAY = re.compile(r"(?:^|\s)(?:bugun|bu\s+kun|today|сегодня|бугун)(?=\s|$)")
+_RE_TOMORROW = re.compile(r"(?:^|\s)(?:ertaga|ertangi|tomorrow|завтра|эртага)(?=\s|$)")
+_RE_IN2 = re.compile(r"(?:^|\s)(?:indin|indinga|in\s+2|послезавтра)(?=\s|$)")
 _RE_NOW = re.compile(
     r"(?:^|\s)(?:hozir|hozirgi|keyingi\s+dars|now|current|сейчас|"
     r"текущ\w*|следующ\w*)(?=\s|$)"
@@ -2061,16 +1344,6 @@ TEXT_ROUTES: dict[str, object] = {
     "ai": "ai",
     "savol": "ai",
     "savol javob": "ai",
-    "yordamchi": "assistant",
-    "ob havo": "weather",
-    "obhavo": "weather",
-    "weather": "weather",
-    "vaqt": "time",
-    "vazifalar": "todo",
-    "yozuvlar": "notes",
-    "iqtibos": "quote",
-    "hisobot": "report",
-    "yordam": "help",
     "menu": "menu",
     "menyu": "menu",
     "dushanba": ("day", 0),
@@ -2085,12 +1358,6 @@ TEXT_ROUTES: dict[str, object] = {
 def normalize(text: str) -> str:
     text = re.sub(r"[^\w\s]", " ", text, flags=re.UNICODE)
     return re.sub(r"\s+", " ", text).strip().lower()
-
-
-_WEATHER_TEXT_RE = re.compile(
-    r"^(?:(?:bugun(?:gi)?\s+)?(?:ob\s*havo|havo)"
-    r"(?:\s+(?:qanday|qanaqa|qalay|bormi|malumot\w*))?|weather(?:\s+today)?)$"
-)
 
 
 async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -2135,17 +1402,12 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 "<i>Masalan:</i> «open code Python'da fayl qanday o'qiladi?»",
                 parse_mode=ParseMode.HTML, reply_markup=kb_main())
             return
-        await ai_answer(
-            update, context, question=question,
-            system=opencode_system_prompt(
-                getattr(update.effective_chat, "id", None), question),
-            history_key="opencode_history")
+        await ai_answer(update, context, question=question,
+                        system=opencode_system_prompt(),
+                        history_key="opencode_history")
         return
 
     key = normalize(raw)
-    if _WEATHER_TEXT_RE.match(key):
-        await _weather_reply(update.message, WEATHER_CITY)
-        return
     route = TEXT_ROUTES.get(key)
 
     if route is None:
@@ -2182,22 +1444,6 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await remind_entry(update, context)
     elif route == "ai":
         await cmd_ai(update, context)
-    elif route == "assistant":
-        await cmd_assistant(update, context)
-    elif route == "weather":
-        await _weather_reply(update.message, WEATHER_CITY)
-    elif route == "time":
-        await cmd_time(update, context)
-    elif route == "todo":
-        await cmd_todo(update, context)
-    elif route == "notes":
-        await cmd_notes(update, context)
-    elif route == "quote":
-        await cmd_quote(update, context)
-    elif route == "report":
-        await cmd_report(update, context)
-    elif route == "help":
-        await cmd_help(update, context)
     elif isinstance(route, tuple) and route[0] == "day":
         await show_day(update, route[1])
 
@@ -3030,508 +2276,6 @@ async def on_rem_delete(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 # --------------------------------------------------------------------------
-# Ertalabki xabar (06:30) va to'liq kunlik hisobot (23:00)
-# --------------------------------------------------------------------------
-def _lessons_on(d: date) -> list[dict]:
-    if d.weekday() == 6:
-        return []
-    items = load_schedule().get("days", {}).get(DAYS[d.weekday()], []) or []
-    return items if isinstance(items, list) else []
-
-
-def _lesson_line_full(index: int, item: dict, status: str = "") -> str:
-    t = f"{item.get('start', '')}–{item.get('end', '')}"
-    row = f"{index}. <code>{e(t)}</code> — <b>{e(item.get('subject', '—'))}</b>"
-    if item.get("room"):
-        row += f" · 🚪 {e(item['room'])}"
-    if item.get("teacher"):
-        row += f" · 👤 {e(item['teacher'])}"
-    if status:
-        row += f" · {status}"
-    return row
-
-
-def _rem_sort_key(rem: dict):
-    lesson = rem.get("lesson") if isinstance(rem.get("lesson"), dict) else {}
-    return (str(rem.get("due", "")), str(lesson.get("start", "")),
-            str(rem.get("subject", "")))
-
-
-def _reminder_brief(rem: dict) -> str:
-    lesson = rem.get("lesson")
-    if not isinstance(lesson, dict) or not lesson:
-        try:
-            lesson = lesson_of(str(rem.get("subject", "")),
-                               date.fromisoformat(str(rem.get("due"))))
-        except Exception:  # noqa: BLE001
-            lesson = None
-    bits = []
-    if isinstance(lesson, dict):
-        if lesson.get("start"):
-            bits.append(f"🕗 {lesson.get('start')}–{lesson.get('end', '')}")
-        if lesson.get("room"):
-            bits.append(f"🚪 {e(lesson['room'])}")
-    suffix = (" · " + " · ".join(bits)) if bits else ""
-    return (f"• 📚 <b>{e(rem.get('subject', '—'))}</b> — "
-            f"{e(rem.get('task', '—'))}{suffix}")
-
-
-async def _fetch_weather_safe() -> dict | None:
-    if not WEATHER_ENABLED:
-        return None
-    try:
-        return await weather.fetch_weather(WEATHER_CITY)
-    except Exception as exc:  # noqa: BLE001
-        log.warning("Ob-havo olinmadi: %s", exc)
-        return None
-
-
-async def _send_text_to(bot, chat_id: int, text: str, markup=None) -> None:
-    chunks = _split(text)
-    for i, chunk in enumerate(chunks):
-        await bot.send_message(
-            chat_id, chunk, parse_mode=ParseMode.HTML,
-            reply_markup=markup if i == len(chunks) - 1 else None,
-            disable_web_page_preview=True)
-
-
-def build_morning_message(chat_id: int, now: datetime,
-                          weather_data: dict | None) -> str:
-    today = now.date()
-    name = _name_for(chat_id)
-    lines = [f"🌅 <b>Xayrli tong, {e(name)}!</b>",
-             f"📅 <i>{e(fmt_date_full(today))}</i>"]
-    hol = holidays.describe(today, today)
-    if hol:
-        lines += ["", hol]
-
-    lines += ["", f"🌤 <b>{e(WEATHER_CITY)} ob-havosi</b>"]
-    if WEATHER_ENABLED:
-        lines.append(weather.format_weather_short(weather_data))
-    else:
-        lines.append("⚠️ Ob-havo bo'limi o'chirilgan.")
-
-    items = _lessons_on(today)
-    lines.append("")
-    if items:
-        lines.append(f"📚 <b>Bugungi darslar ({len(items)} ta)</b>")
-        for i, it in enumerate(items, 1):
-            lines.append(_lesson_line_full(i, it))
-    elif today.weekday() == 6:
-        lines.append("📚 <b>Bugungi dars jadvali:</b> dam olish kuni — dars yo'q.")
-    else:
-        lines.append("📚 <b>Bugungi dars jadvali:</b> dars yo'q.")
-
-    today_iso = today.isoformat()
-    tomorrow_iso = (today + timedelta(days=1)).isoformat()
-    chat_rems = [
-        r for r in load_reminders()
-        if str(r.get("chat_id", "")) == str(chat_id)
-    ]
-    today_rems = sorted(
-        [r for r in chat_rems if r.get("due") == today_iso], key=_rem_sort_key)
-    lines.append("")
-    if today_rems:
-        lines.append(f"⏰ <b>Bugun topshiriladigan vazifalar "
-                     f"({len(today_rems)} ta)</b>")
-        for r in today_rems:
-            row = _reminder_brief(r)
-            if r.get("done"):
-                row += " · ✅"
-            lines.append(row)
-    else:
-        lines.append("⏰ <b>Bugun topshiriladigan vazifalar:</b> yo'q.")
-
-    tomorrow_rems = sorted(
-        [r for r in chat_rems
-         if r.get("due") == tomorrow_iso and not r.get("done")],
-        key=_rem_sort_key)
-    if tomorrow_rems:
-        lines += ["", f"📌 <b>Ertaga topshiriladigan vazifalar "
-                      f"({len(tomorrow_rems)} ta)</b>"]
-        lines.extend(_reminder_brief(r) for r in tomorrow_rems)
-
-    pending = [t for t in _todo_items(chat_id) if not t.get("done")]
-    if pending:
-        lines += ["", f"📋 <b>Vazifalar ({len(pending)} ta):</b>"]
-        for t in pending[:10]:
-            lines.append(f"• {e(t.get('text', ''))}")
-        if len(pending) > 10:
-            lines.append(f"<i>… yana {len(pending) - 10} ta</i>")
-
-    lines += ["", "💪 Yaxshi va samarali kun tilayman!"]
-    return "\n".join(lines)
-
-
-def build_daily_report(chat_id: int, now: datetime,
-                       weather_data: dict | None) -> str:
-    today = now.date()
-    tomorrow = today + timedelta(days=1)
-    cur = now.hour * 60 + now.minute
-
-    lines = ["🌙 <b>Kunlik hisobot</b>",
-             f"📅 <i>{e(fmt_date_full(today))}</i>",
-             "", LINE, ""]
-
-    # Ob-havo
-    if WEATHER_ENABLED:
-        lines.append(f"🌤 <b>{e(WEATHER_CITY)} ob-havosi</b>")
-        lines.append(weather.format_weather_short(weather_data))
-        if weather_data and weather_data.get("tomorrow"):
-            tmr = weather.format_tomorrow_short(weather_data.get("tomorrow"))
-            if tmr:
-                lines.append(f"➡️ <i>Ertaga:</i> {tmr}")
-    else:
-        lines.append("🌤 Ob-havo bo'limi o'chirilgan.")
-
-    # Bugungi darslar
-    items = _lessons_on(today)
-    lines.append("")
-    if items:
-        lines.append(f"📚 <b>Bugungi darslar ({len(items)} ta)</b>")
-        for i, it in enumerate(items, 1):
-            status = ""
-            start = _minutes(str(it.get("start", "")))
-            end = _minutes(str(it.get("end", "")))
-            if start is not None:
-                end = end if end is not None else start
-                if cur > end:
-                    status = "✅ o'tdi"
-                elif start <= cur <= end:
-                    status = "▶️ davom etmoqda"
-                else:
-                    status = "⏳ kutilmoqda"
-            lines.append(_lesson_line_full(i, it, status))
-    else:
-        lines.append("📚 <b>Bugungi darslar:</b> dars bo'lmadi.")
-
-    hol = holidays.describe(today, today)
-    if hol:
-        lines += ["", hol]
-
-    # Eslatmalar
-    chat_rems = [
-        r for r in load_reminders()
-        if str(r.get("chat_id", "")) == str(chat_id)
-    ]
-    today_iso = today.isoformat()
-    today_rems = sorted(
-        [r for r in chat_rems if r.get("due") == today_iso], key=_rem_sort_key)
-    fired = 0
-    for r in chat_rems:
-        try:
-            due_d = date.fromisoformat(str(r.get("due")))
-        except ValueError:
-            continue
-        sent_set = set(r.get("sent") or [])
-        for idx, when in enumerate(reminder_slots(due_d)):
-            if when.date() == today and idx in sent_set:
-                fired += 1
-
-    lines += ["", "⏰ <b>Eslatmalar</b>"]
-    if today_rems:
-        lines.append(f"Bugun muddatli: <b>{len(today_rems)} ta</b> · "
-                     f"yuborilgan: <b>{fired} ta</b>")
-        for r in today_rems:
-            try:
-                total_slots = len(reminder_slots(date.fromisoformat(r["due"])))
-            except Exception:  # noqa: BLE001
-                total_slots = SLOT_COUNT
-            sent_n = len(r.get("sent") or [])
-            status = ("✅ yakunlandi" if r.get("done")
-                      else f"🔔 {sent_n}/{total_slots}")
-            lines.append(_reminder_brief(r) + f"  <i>({status})</i>")
-    else:
-        extra = f" Yuborilgan: <b>{fired} ta</b>." if fired else ""
-        lines.append(f"Bugun muddatli eslatma yo'q edi.{extra}")
-
-    active = _active_reminders(chat_id)
-    if active:
-        lines += ["", f"📌 <b>Faol / kelgusi eslatmalar ({len(active)} ta)</b>"]
-        for r in active[:8]:
-            try:
-                due_d = date.fromisoformat(str(r.get("due")))
-                due_txt = f"<b>{_day_label(due_d)}</b>, {fmt_date(due_d)}"
-            except ValueError:
-                due_txt = e(str(r.get("due", "")))
-            lines.append(f"• {due_txt} — <b>{e(r.get('subject', '—'))}</b>: "
-                         f"{e(r.get('task', '—'))}")
-        if len(active) > 8:
-            lines.append(f"<i>… yana {len(active) - 8} ta</i>")
-    else:
-        lines.append("📭 Faol eslatma yo'q.")
-
-    # Vazifalar
-    all_todos = _todo_items(chat_id)
-    pending = [(i, t) for i, t in enumerate(all_todos, 1)
-               if not t.get("done")]
-    done_today: list[dict] = []
-    for t in all_todos:
-        if not t.get("done"):
-            continue
-        raw_done = str(t.get("done_at") or "")
-        try:
-            done_dt = datetime.fromisoformat(raw_done)
-            if done_dt.tzinfo is not None:
-                done_dt = done_dt.astimezone(TZ)
-            if done_dt.date() == today:
-                done_today.append(t)
-        except ValueError:
-            continue
-
-    lines += ["", "📋 <b>Vazifalar</b>"]
-    if not all_todos:
-        lines.append("Hozircha vazifa yo'q. Qo'shish: <code>/todo matn</code>")
-    else:
-        lines.append(f"⬜ Bajarilmagan: <b>{len(pending)} ta</b> · "
-                     f"✅ Bajarilgan: <b>{len(all_todos) - len(pending)} ta</b>")
-        for idx, t in pending[:10]:
-            lines.append(f"{idx}. ⬜ {e(t.get('text', ''))}")
-        if len(pending) > 10:
-            lines.append(f"<i>… yana {len(pending) - 10} ta</i>")
-        if done_today:
-            lines.append(f"✅ Bugun bajarilgan: <b>{len(done_today)} ta</b>")
-            for t in done_today[:5]:
-                lines.append(f"• <s>{e(t.get('text', ''))}</s>")
-
-    # Yozuvlar
-    notes_list = _note_items(chat_id)
-    lines += ["", "📝 <b>Yozuvlar</b>"]
-    if notes_list:
-        lines.append(f"Jami: <b>{len(notes_list)} ta</b>")
-        for item in reversed(notes_list[-3:]):
-            note_txt = str(item.get("text", "")).replace("\n", " ")
-            if len(note_txt) > 160:
-                note_txt = note_txt[:157] + "…"
-            when = fmt_iso_uz(str(item.get("created", "")))
-            row = f"• {e(note_txt)}"
-            if when:
-                row += f" <i>({when})</i>"
-            lines.append(row)
-        if len(notes_list) > 3:
-            lines.append(f"<i>… yana {len(notes_list) - 3} ta — /notes</i>")
-    else:
-        lines.append("Hozircha yozuv yo'q. Qo'shish: <code>/note matn</code>")
-
-    # Ertangi jadval
-    t_items = _lessons_on(tomorrow)
-    lines += ["", f"➡️ <b>Ertaga — {DAYS[tomorrow.weekday()].capitalize()}, "
-                  f"{fmt_date(tomorrow)}</b>"]
-    if t_items:
-        lines.append(f"Darslar: <b>{len(t_items)} ta</b>")
-        for i, it in enumerate(t_items, 1):
-            t = f"{it.get('start', '')}–{it.get('end', '')}"
-            room = f" · 🚪 {e(it['room'])}" if it.get("room") else ""
-            lines.append(f"{i}. <code>{e(t)}</code> — "
-                         f"{e(it.get('subject', '—'))}{room}")
-    else:
-        lines.append("✅ Dars yo'q.")
-
-    # EduPage holati
-    lines += ["", "🔄 <b>EduPage sinxronizatsiya</b>"]
-    at = SYNC_STATUS.get("at")
-    if isinstance(at, datetime):
-        state_txt = "✅ muvaffaqiyatli" if SYNC_STATUS.get("ok") else "⚠️ xato"
-        lines.append(f"Oxirgi tekshiruv: <b>{at:%H:%M}</b> — {state_txt}")
-        if not SYNC_STATUS.get("ok") and SYNC_STATUS.get("error"):
-            lines.append(f"<i>{e(str(SYNC_STATUS['error'])[:180])}</i>")
-    else:
-        lines.append("Hali tekshirilmagan.")
-
-    lines += ["", LINE,
-              f"🌙 <b>Uyqu rejimi:</b> {NIGHT_FROM}–{MORNING_FROM}",
-              f"🌅 Ertalab <b>{MORNING_TIME}</b> da yangi xabar bilan uyg'onaman."]
-    return "\n".join(lines)
-
-
-SCHEDULED_LOCK = asyncio.Lock()
-
-
-def _scheduled_last(kind: str) -> str:
-    """Oxirgi marta qaysi kuni yuborilgani (state.json da saqlanadi)."""
-    state = load_state()
-    bucket = state.get("scheduled_last")
-    if isinstance(bucket, dict):
-        return str(bucket.get(kind) or "")
-    return ""
-
-
-def _mark_scheduled_sent(kind: str, day_iso: str) -> None:
-    state = load_state()
-    bucket = state.get("scheduled_last")
-    if not isinstance(bucket, dict):
-        bucket = {}
-    bucket[kind] = day_iso
-    state["scheduled_last"] = bucket
-    save_state(state)
-
-
-async def morning_job(context: ContextTypes.DEFAULT_TYPE):
-    """Ertalabki xabar. Kuniga bir marta yuboriladi (qayta ishga tushsa ham)."""
-    async with SCHEDULED_LOCK:
-        now = datetime.now(TZ)
-        today_iso = now.date().isoformat()
-        if _scheduled_last("morning") == today_iso:
-            log.info("Ertalabki xabar bugun allaqachon yuborilgan")
-            return
-        subs = _subscribers("morning_subscribers")
-        if not subs:
-            log.info("Ertalabki xabar: obunachilar yo'q")
-            _mark_scheduled_sent("morning", today_iso)
-            return
-        weather_data = await _fetch_weather_safe()
-        sent = 0
-        for chat_id in subs:
-            try:
-                text = build_morning_message(chat_id, now, weather_data)
-                await _send_text_to(context.bot, chat_id, text, kb_main())
-                sent += 1
-            except Exception as exc:  # noqa: BLE001
-                log.warning("Ertalabki xabar yuborilmadi %s: %s", chat_id, exc)
-            await asyncio.sleep(0.08)
-        log.info("Ertalabki xabar: %s ta chatga yuborildi", sent)
-        # Birorta ham chatga yetib bormasa — nazoratchi keyinroq qayta urinadi.
-        if sent:
-            _mark_scheduled_sent("morning", today_iso)
-
-
-async def full_report_job(context: ContextTypes.DEFAULT_TYPE):
-    """23:00 dagi to'liq kunlik hisobot (kuniga bir marta)."""
-    async with SCHEDULED_LOCK:
-        now = datetime.now(TZ)
-        today_iso = now.date().isoformat()
-        if _scheduled_last("report") == today_iso:
-            log.info("Kunlik hisobot bugun allaqachon yuborilgan")
-            return
-        subs = _subscribers("report_subscribers")
-        if not subs:
-            log.info("Kunlik hisobot: obunachilar yo'q")
-            _mark_scheduled_sent("report", today_iso)
-            return
-        weather_data = await _fetch_weather_safe()
-        sent = 0
-        for chat_id in subs:
-            try:
-                text = build_daily_report(chat_id, now, weather_data)
-                await _send_text_to(context.bot, chat_id, text, kb_main())
-                sent += 1
-            except Exception as exc:  # noqa: BLE001
-                log.warning("Kunlik hisobot yuborilmadi %s: %s", chat_id, exc)
-            await asyncio.sleep(0.08)
-        log.info("Kunlik hisobot: %s ta chatga yuborildi", sent)
-        if sent:
-            _mark_scheduled_sent("report", today_iso)
-
-
-def _in_scheduled_window(now: datetime, start_hm: str, minutes: int) -> bool:
-    sh, sm = _hm(start_hm)
-    cur = now.hour * 60 + now.minute
-    start = sh * 60 + sm
-    return start <= cur <= min(start + minutes, 23 * 60 + 59)
-
-
-async def scheduled_catchup_job(context: ContextTypes.DEFAULT_TYPE):
-    """Uyg'onish kechikkan bo'lsa, o'tkazib yuborilgan xabarni yuboradi.
-
-    Masalan, Render 06:30 dan keyin uyg'onsa — ertalabki xabar darhol
-    yuboriladi. 23:00 hisoboti esa faqat shu kuni kechikkan bo'lsa
-    (masalan, qayta ishga tushish sabab) qayta yuboriladi; ertalab
-    uyg'onganda kechagi hisobot yuborilmaydi.
-    """
-    now = datetime.now(TZ)
-    today_iso = now.date().isoformat()
-    if (_in_scheduled_window(now, MORNING_TIME, MORNING_CATCHUP_MINUTES)
-            and _scheduled_last("morning") != today_iso):
-        try:
-            await morning_job(context)
-        except Exception as exc:  # noqa: BLE001
-            log.warning("Ertalabki xabar (nazoratchi): %s", exc)
-    if (_in_scheduled_window(now, FULL_REPORT_TIME, REPORT_CATCHUP_MINUTES)
-            and _scheduled_last("report") != today_iso):
-        try:
-            await full_report_job(context)
-        except Exception as exc:  # noqa: BLE001
-            log.warning("Kunlik hisobot (nazoratchi): %s", exc)
-
-
-def _subscription_arg(context: ContextTypes.DEFAULT_TYPE) -> str:
-    args = context.args or []
-    return str(args[0]).strip().lower() if args else ""
-
-
-async def cmd_digest(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    chat_id = update.effective_chat.id
-    arg = _subscription_arg(context)
-    if arg in {"on", "yoq", "yoqish", "enable"}:
-        _set_subscription("morning_subscribers", chat_id, True)
-        await send_rich(
-            update.message,
-            f"🔔 <b>Ertalabki xabar yoqildi.</b>\n"
-            f"Har kuni <b>{MORNING_TIME}</b> da (Toshkent) ob-havo, bugungi "
-            "jadval, eslatmalar va vazifalar yuboriladi.",
-            kb_assistant())
-        return
-    if arg in {"off", "ochir", "o'chir", "o‘chir", "disable"}:
-        _set_subscription("morning_subscribers", chat_id, False)
-        await send_rich(
-            update.message,
-            "🔕 <b>Ertalabki xabar o'chirildi.</b>\n"
-            "Qayta yoqish: <code>/digest on</code>",
-            kb_assistant())
-        return
-    if arg:
-        await send_rich(
-            update.message,
-            "Foydalanish: <code>/digest</code> — ko'rish, "
-            "<code>/digest on</code>, <code>/digest off</code>",
-            kb_assistant())
-        return
-
-    weather_data = await _fetch_weather_safe()
-    text = build_morning_message(chat_id, datetime.now(TZ), weather_data)
-    enabled = _is_subscribed("morning_subscribers", chat_id)
-    status = "yoqilgan ✅" if enabled else "o'chirilgan 🔕"
-    text += (f"\n\n<i>Obuna: {status} · /digest on | off</i>")
-    await send_rich(update.message, text, kb_assistant())
-
-
-async def cmd_report(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    chat_id = update.effective_chat.id
-    arg = _subscription_arg(context)
-    if arg in {"on", "yoq", "yoqish", "enable"}:
-        _set_subscription("report_subscribers", chat_id, True)
-        await send_rich(
-            update.message,
-            f"🔔 <b>Kunlik hisobot yoqildi.</b>\n"
-            f"Har kuni <b>{FULL_REPORT_TIME}</b> da (Toshkent) to'liq hisobot "
-            "yuboriladi.",
-            kb_assistant())
-        return
-    if arg in {"off", "ochir", "o'chir", "o‘chir", "disable"}:
-        _set_subscription("report_subscribers", chat_id, False)
-        await send_rich(
-            update.message,
-            "🔕 <b>Kunlik hisobot o'chirildi.</b>\n"
-            "Qayta yoqish: <code>/hisobot on</code>",
-            kb_assistant())
-        return
-    if arg:
-        await send_rich(
-            update.message,
-            "Foydalanish: <code>/hisobot</code> — ko'rish, "
-            "<code>/hisobot on</code>, <code>/hisobot off</code>",
-            kb_assistant())
-        return
-
-    weather_data = await _fetch_weather_safe()
-    text = build_daily_report(chat_id, datetime.now(TZ), weather_data)
-    enabled = _is_subscribed("report_subscribers", chat_id)
-    status = "yoqilgan ✅" if enabled else "o'chirilgan 🔕"
-    text += f"\n\n<i>Obuna: {status} · /hisobot on | off</i>"
-    await send_rich(update.message, text, kb_assistant())
-
-
-# --------------------------------------------------------------------------
 # Ishga tushirish
 # --------------------------------------------------------------------------
 def load_token() -> str | None:
@@ -3554,16 +2298,13 @@ def load_token() -> str | None:
     return None
 
 
-def parse_hhmm(value: str, fallback: str = "20:00",
-               label: str = "REMIND_TIME") -> dt_time:
+def parse_hhmm(value: str) -> dt_time:
     try:
         h, m = value.split(":")
         return dt_time(int(h), int(m), tzinfo=TZ)
     except Exception:
-        log.warning("%s noto'g'ri (%s), %s ishlatiladi.",
-                    label, value, fallback)
-        h, m = _hm(fallback)
-        return dt_time(h, m, tzinfo=TZ)
+        log.warning("REMIND_TIME noto'g'ri (%s), 20:00 ishlatiladi.", value)
+        return dt_time(20, 0, tzinfo=TZ)
 
 
 async def post_init(app: Application):
@@ -3571,23 +2312,12 @@ async def post_init(app: Application):
         ("start", "Menyu"),
         ("bugun", "Bugungi dars jadvali"),
         ("ertaga", "Ertangi dars jadvali"),
-        ("hafta", "Butun hafta (rasm)"),
-        ("hozir", "Hozirgi / keyingi dars"),
+        ("hafta", "Butun hafta"),
         ("rasm", "Hafta jadvali — rasm"),
         ("eslatma", "Eslatma qo'shish (fan + vazifa)"),
         ("eslatmalar", "Faol eslatmalar"),
-        ("digest", "Ertalabki xabar (06:30)"),
-        ("hisobot", "Kunlik hisobot (23:00)"),
-        ("weather", "Ob-havo"),
-        ("todo", "Vazifalar ro'yxati"),
-        ("note", "Yozuv qo'shish"),
-        ("notes", "Yozuvlarim"),
-        ("calc", "Kalkulyator"),
-        ("translate", "Tarjimon"),
-        ("quote", "Kunlik iqtibos"),
-        ("time", "Hozirgi vaqt"),
         ("ai", "Intellekt — savol-javob"),
-        ("yordam", "Yordam"),
+        ("hozir", "Hozirgi / keyingi dars"),
         ("id", "Chat ID"),
     ])
     restore_reminders(app)
@@ -3645,22 +2375,6 @@ def build_app(token: str) -> Application:
     app.add_handler(CommandHandler(["xabar", "broadcast"], cmd_broadcast))
     app.add_handler(CommandHandler("eslatmalar", cmd_reminders))
     app.add_handler(CommandHandler(["ai", "intellekt", "savol"], cmd_ai))
-    app.add_handler(CommandHandler(["assistant", "yordamchi"], cmd_assistant))
-    app.add_handler(CommandHandler(["help", "yordam"], cmd_help))
-    app.add_handler(CommandHandler(["weather", "obhavo"], cmd_weather))
-    app.add_handler(CommandHandler(["time", "vaqt"], cmd_time))
-    app.add_handler(CommandHandler(["quote", "iqtibos"], cmd_quote))
-    app.add_handler(CommandHandler(["todo", "vazifa", "vazifalar"], cmd_todo))
-    app.add_handler(CommandHandler(["done", "bajarildi"], cmd_done))
-    app.add_handler(CommandHandler(["del", "ochir"], cmd_del))
-    app.add_handler(CommandHandler(["note", "yozuv"], cmd_note))
-    app.add_handler(CommandHandler(["notes", "yozuvlar"], cmd_notes))
-    app.add_handler(CommandHandler("delnote", cmd_delnote))
-    app.add_handler(CommandHandler(["calc", "kalkulyator"], cmd_calc))
-    app.add_handler(CommandHandler(["translate", "tarjima"], cmd_translate))
-    app.add_handler(CommandHandler("random", cmd_random))
-    app.add_handler(CommandHandler(["digest", "ertalabki"], cmd_digest))
-    app.add_handler(CommandHandler(["report", "hisobot"], cmd_report))
     app.add_handler(CommandHandler("users", cmd_users))
     app.add_handler(CommandHandler("id", cmd_id))
     app.add_handler(CommandHandler("reload", cmd_reload))
@@ -3673,18 +2387,6 @@ def build_app(token: str) -> Application:
 
     app.job_queue.run_daily(daily_job, time=parse_hhmm(REMIND_TIME),
                             name="kunlik-eslatma", job_kwargs=JOB_KWARGS)
-    app.job_queue.run_daily(
-        morning_job,
-        time=parse_hhmm(MORNING_TIME, "06:30", "MORNING_TIME"),
-        name="ertalabki-xabar", job_kwargs=JOB_KWARGS)
-    app.job_queue.run_daily(
-        full_report_job,
-        time=parse_hhmm(FULL_REPORT_TIME, "23:00", "FULL_REPORT_TIME"),
-        name="kunlik-hisobot", job_kwargs=JOB_KWARGS)
-    app.job_queue.run_repeating(
-        scheduled_catchup_job, interval=180, first=45,
-        name="xabar-nazoratchisi",
-        job_kwargs={"coalesce": True, "max_instances": 1})
     app.job_queue.run_repeating(watch_schedule, interval=30, first=10,
                                 name="jadval-kuzatuvchisi")
     try:
@@ -3708,10 +2410,8 @@ def main() -> int:
 
     schedule = load_schedule()
     total = sum(len(v or []) for v in schedule.get("days", {}).values())
-    log.info("Jadval yuklandi: %s ta dars | ertalab %s | hisobot %s | "
-             "eslatma %s | uyqu %s-%s (%s)",
-             total, MORNING_TIME, FULL_REPORT_TIME, REMIND_TIME,
-             NIGHT_FROM, MORNING_FROM, TZ.key)
+    log.info("Jadval yuklandi: %s ta dars | eslatma %s (%s)",
+             total, REMIND_TIME, TZ.key)
 
     try:  # rasm chizish (shriftlar) ishlayotganini darhol tekshiramiz
         render_week_image()
